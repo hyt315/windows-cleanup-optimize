@@ -50,6 +50,11 @@ REQUIRED_TEMPLATES = (
 # 下限：防止模板被误删。实际数量以 scripts/templates 下的文件为准，文档里的数字由 check_counts 对齐。
 MIN_TEMPLATE_COUNT = 25
 
+# 文档体积预算（v2.3.0，防后续增量导致 AI 上下文 Token 膨胀）
+MAX_SKILL_BYTES = 11_000
+MAX_REF_FILE_BYTES = 26_000
+MAX_TOTAL_REFS_BYTES = 145_000
+
 # 必须存在且被 SKILL.md 引用的参考文件（v2.0：并入 pitfalls / migration-cases 后共 14 份）
 REQUIRED_REFS = (
     "scan-scripts.md", "pitfalls.md",
@@ -90,13 +95,24 @@ def validate(root: Path) -> str:
         return f"description 超过 1024 字符（{len(desc)}）"
     if len(text.splitlines()) >= 500:
         return "SKILL.md 正文应 < 500 行"
+    skill_bytes = len(text.encode("utf-8"))
+    if skill_bytes > MAX_SKILL_BYTES:
+        return f"SKILL.md 超出 Token 体积预算（{skill_bytes} > {MAX_SKILL_BYTES} 字节）"
 
-    # 1. 引用与文件存在性
+    # 1. 引用与文件存在性 + 手册体积预算
+    total_ref_bytes = 0
     for ref in REQUIRED_REFS:
-        if not (root / "references" / ref).is_file():
+        ref_path = root / "references" / ref
+        if not ref_path.is_file():
             return f"缺少关键参考文件: references/{ref}"
         if ref not in text:
             return f"SKILL.md 未引用参考文件: references/{ref}"
+        ref_bytes = ref_path.stat().st_size
+        total_ref_bytes += ref_bytes
+        if ref_bytes > MAX_REF_FILE_BYTES:
+            return f"references/{ref} 超出单文件体积预算（{ref_bytes} > {MAX_REF_FILE_BYTES} 字节）"
+    if total_ref_bytes > MAX_TOTAL_REFS_BYTES:
+        return f"references 总体积超出预算（{total_ref_bytes} > {MAX_TOTAL_REFS_BYTES} 字节）"
     for ref in set(re.findall(r"references/([\w.-]+\.md)", text)):
         if not (root / "references" / ref).is_file():
             return f"SKILL.md 引用了不存在的文件: references/{ref}"
@@ -474,6 +490,8 @@ def check_bad(tmp: Path) -> None:
             (r / "references" / "pitfalls.md").read_text(encoding="utf-8") + "\n用 `Remove-WcoEverything` 清理。\n", encoding="utf-8")),
         ("ghost-template", lambda r: (r / "SKILL.md").write_text(
             (r / "SKILL.md").read_text(encoding="utf-8") + "\n再跑 T99。\n", encoding="utf-8")),
+        ("doc-budget", lambda r: (r / "references" / "memory-optimization.md").write_text(
+            (r / "references" / "memory-optimization.md").read_text(encoding="utf-8") + ("\n填充超预算测试。" * 2500), encoding="utf-8")),
     ):
         copy = tmp / f"mut-{name}"
         _sh.copytree(SKILL_ROOT, copy, ignore=_sh.ignore_patterns(".git", "dist", "__pycache__"))

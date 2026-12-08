@@ -5,6 +5,23 @@
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/) 规范。
 
+## [2.3.0] - 2026-12-08
+
+AI 上下文 Token 效率重构版（质量与技术细节零损失）：围绕 Agent 实际运行时的“读取手册 + 扫描报告”上下文消耗重构文档密度并新增精简分诊摘要输出，实测全仓文档总 Token 净降 **60.0%**，单次全量扫描报告读取降 **~71%**，同时在 `selftest.py` 建立体积预算防反弹门禁。
+
+### 关键优化（经 `tiktoken o200k_base` 实测）
+- **14 份参考手册无损高密度重构（`101,204 → 38,538 tokens`，`-61.9%` / `122.5 KB`）**：
+  - 删除无用 `## 目录` 导航块、`scan-scripts.md` 25 次重复提示套话、与 `data/bloatware-catalog.json` 重复的巨型静态表格，以及已在 `scripts/templates/` 与 `Wco.Common.psm1` 脚本化的冗长内联代码块；
+  - 将 `startup-mechanisms.md` 三张重叠自启清单表合并为一表；在不丢弃任何安全红线、注册表路径、命令参数、Event ID、官方依据与连续 90 条避坑编号（`1..90`）的前提下将每篇重构为高信息密度表述；
+  - 顺带清理 `startup-audit.md` 与 `migration-cases.md` 中的两处历史示例路径占位（`<用户名>` / `D:\AppData\...`）。
+- **全量扫描双报告与分诊摘要优先读（`scripts/full_scan.ps1`、`SKILL.md`）**：
+  - `full_scan.ps1` 在完整保留 `full_scan_<ts>.txt`（与 CI 兼容）的同时，顺手生成 `summary_<ts>.txt`（仅含 `[PRE]`/`[T0]`/`[T9]`/`[T11]`/`[T13]` Top 5/`[T14]`/`[T21]`/`[ENV]`/`[EXT]` 关注项/`[PERSONA]`/`[CHK]`/`[SUM]`，实测 `7,740 → ~2,240 tokens`）；
+  - `SKILL.md` 阶段 1 指导 AI **先读 `summary_*.txt`** 出体检卡与分档方案，仅需核查具体路径/明细时按段读 `full_scan_*.txt`；路由表补充 `pitfalls.md` 7 大主题编号范围以便切片按需读取。
+- **防反弹预算门禁与回归测试（`scripts/selftest.py`、`tests/Wco.Residual.Tests.ps1`）**：
+  - `selftest.py` 新增只依赖标准库的 UTF-8 字节预算校验（`MAX_SKILL_BYTES = 11,000`、`MAX_REF_FILE_BYTES = 26,000`、`MAX_TOTAL_REFS_BYTES = 145,000`）与 `doc-budget` 负向夹具；
+  - `tests/Wco.Residual.Tests.ps1` 新增 2 项回归测试覆盖 `summary_$ts.txt` 输出结构与 `SKILL.md` 路由全覆盖。
+- **元信息同步**：升级 `manifest.json`（`2.3.0`）、`README.md` / `README.en.md` 版本徽章及 `assets/banner.svg`（`v2.3`）。
+
 ## [2.2.3] - 2026-12-08
 
 架构收敛、去重修复与验证提速版（不新增破坏性变更，保持六阶段流程、公共模块与 25 个模板骨架不变）：消除全量扫描跨段体积双计、AI 清单漂移与 Shell 扩展旧误报名单，保留同进程内模块热缓存，统一 `t01`/`t02`/`t06` 直接执行契约，并并行化负对照与自测脚本以大幅压缩 CI 与本地验证耗时。

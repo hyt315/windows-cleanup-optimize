@@ -1,6 +1,6 @@
 {
   "name": "windows-cleanup-optimize",
-  "version": "2.2.3",
+  "version": "2.3.0",
   "owner": "hyt315",
   "updated_at": "2026-12-08",
   "description": "Windows 10/11 cleanup & optimization skill: Win32 native fast read-only diagnosis (incl. bloatware catalog confidence, hidden MSIX wakeup components, SysMain/Memory Compression health, PnP/PATH/broken-junction audits, Connections proxy/vNIC checks, and AI IDE/Recall caches), tiered plan, dry-run by default, recycle-bin & reparse-point safety checks, verified reversible undo.ps1, official-first migration (incl. Dev Drive)."

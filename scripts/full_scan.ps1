@@ -14,11 +14,11 @@
 
 .EXAMPLE
     .\full_scan.ps1
-    # 输出：%TEMP%\wco\full_scan_<timestamp>.txt
+    # 输出：%TEMP%\wco\full_scan_<timestamp>.txt 与 summary_<timestamp>.txt
 
 .NOTES
     作者：windows-cleanup-optimize 团队
-    版本：v2.2.3
+    版本：v2.3.0
     依赖：Windows 10/11 + PowerShell 5.1+ + 标准命令行工具（powercfg）
 #>
 
@@ -47,6 +47,7 @@ try {
 New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
 $ts = Get-Date -Format 'yyyyMMdd_HHmmss'
 $report = Join-Path $OutDir "full_scan_$ts.txt"
+$summaryReport = Join-Path $OutDir "summary_$ts.txt"
 $script:lines  = New-Object 'System.Collections.Generic.List[string]'
 $script:findings = New-Object 'System.Collections.Generic.List[object]'
 $script:findingByPath = @{}
@@ -763,9 +764,58 @@ Log ""
 
 # ===== 写盘 =====
 $script:lines | Out-File -LiteralPath $report -Encoding UTF8
+
+# 同步输出精简分诊摘要（summary_<ts>.txt，仅含决策关键段，显著减少 Agent 上下文 Token）
+$summaryLines = New-Object 'System.Collections.Generic.List[string]'
+$keepFullSections = @('PRE', 'T0', 'T9', 'T11', 'T14', 'T21', 'ENV', 'PERSONA', 'CHK', 'SUM')
+$curSec = 'HDR'
+$t13ProcShown = 0
+$extTemplateCount = 0
+foreach ($ln in $script:lines) {
+    if ($ln -match '^=== \[([A-Z0-9/]+)\]') {
+        $curSec = $Matches[1]
+        if ($curSec -in $keepFullSections -or $curSec -in @('T13', 'EXT')) { [void]$summaryLines.Add($ln) }
+        continue
+    }
+    if ($ln -match '^===== \[([A-Z0-9/]+)\]') {
+        $curSec = $Matches[1]
+        [void]$summaryLines.Add($ln)
+        continue
+    }
+    if ($ln -match '^===== 画像自动反推') {
+        $curSec = 'PERSONA'
+        [void]$summaryLines.Add($ln)
+        continue
+    }
+    if ($curSec -eq 'HDR' -or ($curSec -in $keepFullSections)) {
+        [void]$summaryLines.Add($ln)
+    } elseif ($curSec -eq 'T13') {
+        if ($ln -match '^\s+---\s*Top\s+15') {
+            [void]$summaryLines.Add('  --- Top 5 进程 ---')
+            $t13ProcShown = 0
+        } elseif ($ln -match '^\s+\d[\d.,]*\s+(MB|GB)\s+' -or ($t13ProcShown -gt 0 -and $ln -match '^\s{4}\S')) {
+            if ($t13ProcShown -lt 5) { [void]$summaryLines.Add($ln); $t13ProcShown++ }
+        } else {
+            [void]$summaryLines.Add($ln)
+        }
+    } elseif ($curSec -eq 'EXT') {
+        if ($ln -match '^\s+--- T2[345]\b') {
+            $extTemplateCount = 0
+            [void]$summaryLines.Add($ln)
+        } elseif ($ln -match '^\s+完成：|^\s+⚠️\s+运行失败|^\s+未找到模板') {
+            [void]$summaryLines.Add($ln)
+        } elseif ($ln -match '\[(关注|高|中|未检查|警告|StartupApproved幽灵)\]|需关注|已盘点|合计|^\s+关注 ') {
+            if ($extTemplateCount -lt 10) { [void]$summaryLines.Add($ln); $extTemplateCount++ }
+        }
+    }
+}
+[void]$summaryLines.Add("完整明细报告: $report（先读本摘要，仅排查特定路径或注册表项时按段查看完整报告）")
+$summaryLines | Out-File -LiteralPath $summaryReport -Encoding UTF8
+
 Write-Host ""
 Write-Host "===== 报告已生成 ====="
 Write-Host "路径: $report"
+Write-Host "摘要: $summaryReport"
 Write-Host "发现数: $($findings.Count) 项"
 
 # 还原控制台编码与错误记录上限

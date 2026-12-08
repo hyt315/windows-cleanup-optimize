@@ -22,10 +22,10 @@ description: Diagnoses and cleans up Windows 10/11 PCs - frees C drive space, re
 
 ### 阶段 1：只读诊断
 
-0. 开始前用一句话告诉用户：扫描只读、可以照常用电脑、通常几分钟；最好用管理员窗口（会弹 UAC）。真正执行前，再提醒保存手头工作、关掉要清理的软件（微信、浏览器等）。
-1. 直接运行 `scripts/full_scan.ps1`。不用先问用户属于哪类画像，脚本会自动反推。报告开头的"运行前检查"列出缺的条件（权限、待重启、还原点未开、C 盘不足 5 GB）和修法，先把这些处理掉再进入执行阶段。
-2. 以管理员身份运行最完整。普通权限下，报告开头会写明哪几项数据不全。
-3. 用户只问某一个具体问题（比如"微信占了多少""开机为什么慢"）时，跳过全量扫描，只跑对应模板（见下方路由表）。
+0. 先告知用户：扫描只读、可照常用电脑、需几分钟，推荐管理员窗口；执行写操作前再提示保存工作并关闭微信、浏览器等。
+1. 直接跑 `scripts/full_scan.ps1`（自动反推画像），产出全量 `full_scan_<ts>.txt` 与摘要 `summary_<ts>.txt`：**AI 先读 `summary_*.txt`** 出体检卡与分档方案，**仅需排查明细时才按段读 `full_scan_*.txt`**。按 `[PRE]` 先补齐权限、待重启、还原点或 C 盘 ≥5 GB 条件再执行。
+2. 管理员运行最完整；普通权限开头会列出数据不全项。
+3. 问单点问题时跳过全量，直接按路由表跑对应模板。
 
 ### 阶段 2：体检卡与分档
 
@@ -82,21 +82,21 @@ description: Diagnoses and cleans up Windows 10/11 PCs - frees C drive space, re
 
 维护建议只给两条：打开存储感知；每季度跑一次 `full_scan.ps1`。
 
-## 路由表（按用户的问题找手册，用到才读）
+## 路由表（按需读对应手册，不一次全读）
 
-| 用户的问题 | 先读 | 模板 |
+| 问题 | 手册（按主题定位） | 模板 |
 |---|---|---|
-| C 盘满了、系统文件、Windows.old、WinSxS、应用/开发缓存 | `references/system-cleanup.md` | T5、T9、T21、T22 |
-| 软件缓存、更新包、卸载残留 | `references/scan-scripts.md`（模板索引） | T1–T8 |
-| 开机慢、关了还自启 | `references/startup-audit.md`，查不到启动源时读 `references/startup-mechanisms.md` | T0、T10、T19、T24 |
-| 弹窗广告、流氓软件 | `references/bloatware-catalog.md` | T11、T16、T18、T20、T25 |
-| 卸载软件、卸不干净 | `references/software-uninstall.md` | T25，再 `Find-WcoLeftover` |
-| 主页/搜索被改、浏览器劫持 | `references/startup-audit.md`、`references/bloatware-catalog.md` | T23 |
-| 卡顿、后台多、服务、内存、Copilot/Recall | `references/services-optimization.md`、`references/memory-optimization.md`、`references/performance-tuning.md` | T12–T15 |
-| 搬到 D 盘（含 Dev Drive） | `references/drive-migration-official.md` | — |
-| 微信、QQ、钉钉、企业微信占空间 | `references/chat-apps-migration.md` | — |
-| 官方没有迁移方案，只能 mklink | `references/mklink-migration.md`、`references/migration-cases.md` | T6 |
-| 遇到异常、深水区（DISM、Installer、VSS、云文件） | `references/pitfalls.md` | — |
+| C 盘满、系统文件、WinSxS/Windows.old/开发缓存 | `references/system-cleanup.md` | T5、T9、T21、T22 |
+| 软件缓存、更新包、卸载残留 | `references/scan-scripts.md`（索引表+第九节） | T1–T8 |
+| 开机慢、关了还自启 | `references/startup-audit.md`；隐蔽源读 `references/startup-mechanisms.md` | T0、T10、T19、T24 |
+| 弹窗广告、流氓软件 | `references/bloatware-catalog.md`（检测由 T11/T25 走 JSON，手册查判读/§9 IFEO） | T11、T16、T18、T20、T25 |
+| 卸载、卸不干净 | `references/software-uninstall.md`（6步+软件专项） | T25 + `Find-WcoLeftover` |
+| 主页/代理/浏览器劫持 | `references/startup-audit.md`、`references/bloatware-catalog.md` | T23 |
+| 卡顿、服务/内存/Copilot/Recall | `references/services-optimization.md`、`references/memory-optimization.md`、`references/performance-tuning.md` | T12–T15 |
+| 搬 D 盘（含 Dev Drive） | `references/drive-migration-official.md` | — |
+| 微信/QQ/钉钉/企业微信 | `references/chat-apps-migration.md` | — |
+| 无官方方案兜底 mklink | `references/mklink-migration.md`；案例看 `references/migration-cases.md` | T6 |
+| 深水区/异常处理（按编号切片读） | `references/pitfalls.md`（底线1-14/删除15-25/扫描26-41/自启42-50/卸载51-56/迁移57-65/性能66-90） | — |
 
 **关自启的规则**：Run 键 / "启动"文件夹项用 `Set-WcoStartupApproved -Enabled $false`（同任务管理器开关），计划任务用 `Disable-WcoScheduledTask`；删除（`Remove-WcoScheduledTask` / `Remove-WcoService` 等）只在用户明确要求时做。
 

@@ -269,3 +269,24 @@ Describe 'v2.2.3 架构收敛：单源清单、误报隔离与直接可执行模
         }
     }
 }
+
+Describe 'v2.3.0 精简摘要报告与文档瘦身回归' {
+    It 'full_scan.ps1 输出独立 summary_<ts>.txt（不被 full_scan_*.txt 命中）并含核心决策段' {
+        $fs = Get-Content -LiteralPath (Join-Path $script:repo 'scripts/full_scan.ps1') -Raw -Encoding UTF8
+        $fs | Should -Match 'summary_\$ts\.txt'
+        $fs | Should -Match 'summaryLines'
+        foreach ($sec in 'PRE', 'T0', 'T9', 'T11', 'T13', 'ENV', 'CHK', 'SUM') {
+            $fs | Should -Match "\b$sec\b"
+        }
+    }
+
+    It 'SKILL.md 指导优先读取 summary_*.txt 并保持 14 份手册全覆盖' {
+        $skill = Get-Content -LiteralPath (Join-Path $script:repo 'SKILL.md') -Raw -Encoding UTF8
+        $skill | Should -Match 'summary_\*\.txt'
+        $refs = Get-ChildItem -LiteralPath (Join-Path $script:repo 'references') -Filter '*.md'
+        $refs.Count | Should -Be 14
+        foreach ($r in $refs) {
+            $skill | Should -Match ([regex]::Escape($r.Name))
+        }
+    }
+}
