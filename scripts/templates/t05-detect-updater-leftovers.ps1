@@ -6,7 +6,9 @@ param(
     [int]$DownloadMinMB = 50
 )
 
-Import-Module (Join-Path $PSScriptRoot '..\lib\Wco.Common.psm1') -Force
+if (-not (Get-Module -Name 'Wco.Common')) {
+    Import-Module (Join-Path $PSScriptRoot '..\lib\Wco.Common.psm1')
+}
 
 function Get-SizeMB([string]$Path) {
     # v2.1.2：改用 Measure-WcoDirectory（5.1 下 Get-ChildItem -Recurse 会钻进 junction 重复计数）

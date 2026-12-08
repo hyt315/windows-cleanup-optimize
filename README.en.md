@@ -8,7 +8,7 @@
 
 **A Windows cleanup skill that runs a read-only diagnosis first, then proposes a tiered plan. It ships 14 reference manuals, 25 script templates, and 90 real-world pitfalls. Every change is previewed first, applied only after you confirm, logged, and reversible through a generated undo script.**
 
-[![Version](https://img.shields.io/badge/Version-v2.2.2-10b981)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-v2.2.3-10b981)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/hyt315/windows-cleanup-optimize?sort=semver)](https://github.com/hyt315/windows-cleanup-optimize/releases)
 [![CI](https://github.com/hyt315/windows-cleanup-optimize/actions/workflows/ci.yml/badge.svg)](https://github.com/hyt315/windows-cleanup-optimize/actions/workflows/ci.yml)

@@ -10,39 +10,19 @@
 param(
     [switch]$ShowMicrosoft
 )
-Import-Module (Join-Path $PSScriptRoot '..\lib\Wco.Common.psm1') -Force
-
-# === 1. 从 catalog 取关键词（catalog 缺失或格式不符时退回内置名单）===
-$fallbackPatterns = @('360', '2345', 'HaoZip', 'KuaiZip', 'FlashCenter', 'SogouService', 'QQPCMgr', 'LDSMain',
-    'BaiduNetdisk', 'MojingWallpaper', 'HaoZhuoDao', 'TodayHot', 'NewsPush', 'Meitu', 'AlibabaProtect', 'KSafe', 'KXETray')
-
-function Get-CatalogPattern {
-    param($Node, [string]$Key = '')
-    if ($null -eq $Node) { return }
-    if ($Node -is [string]) {
-        # 只取标识类字段（进程 / 服务 / Shell 扩展 / 关键词 / 签名者），跳过说明、链接、日期
-        if ($Key -match '(?i)process|service|shell|keyword|pattern|dll|signer' -and
-            $Key -notmatch '(?i)url|source|note|desc|date|confidence') {
-            $v = ($Node -replace '(?i)\.(exe|dll)$', '').Trim()
-            if ($v.Length -ge 3 -and $v -notmatch '^(?i)(microsoft|windows|shell|explorer)$' -and $v -notmatch '[\\/:*?]') { $v }
-        }
-        return
-    }
-    if ($Node -is [System.Collections.IEnumerable]) {
-        foreach ($i in $Node) { Get-CatalogPattern -Node $i -Key $Key }
-        return
-    }
-    foreach ($p in $Node.PSObject.Properties) { Get-CatalogPattern -Node $p.Value -Key $p.Name }
+if (-not (Get-Module -Name 'Wco.Common')) {
+    Import-Module (Join-Path $PSScriptRoot '..\lib\Wco.Common.psm1')
 }
 
-$patternSource = 'data/bloatware-catalog.json'
+# === 1. 从 catalog 提取关键词（与 full_scan [T16] 共用 Get-WcoShellBloatPattern，排除日常高误报软件）===
+$patternSource = 'data/bloatware-catalog.json（Get-WcoShellBloatPattern）'
 try {
     $catalog = Get-WcoBloatwareCatalog
-    $bloatwarePatterns = @(Get-CatalogPattern -Node $catalog | Select-Object -Unique)
+    $bloatwarePatterns = @(Get-WcoShellBloatPattern -Catalog $catalog)
     if ($bloatwarePatterns.Count -eq 0) { throw '未读到关键词' }
 } catch {
-    $bloatwarePatterns = $fallbackPatterns
-    $patternSource = "内置名单（catalog 不可用：$($_.Exception.Message)）"
+    $bloatwarePatterns = @(Get-WcoShellBloatPattern)
+    $patternSource = "内置精简名单（catalog 不可用：$($_.Exception.Message)）"
 }
 
 # === 2. 枚举 + CLSID 解析 + 签名判定（模块内完成，只读）===

@@ -106,7 +106,7 @@ v2.0 起，模板代码不再写在本文件里，而是放在 `scripts/template
 - **是云占位目录（`[REPARSE/CLOUD-PLACEHOLDER]`）** → 不删除，走云盘客户端设置处理
 - **不是 ReparsePoint** → 正常走模板 7（`Invoke-WcoRecycle`）
 
-实战案例：`D:\zcode\TRAE SOLO CN`（0 MB）疑似 junction 空壳，必须先确认属性再决定删除方式。
+实战案例：非系统盘迁出目录下偶见 0 MB 的 junction 空壳（如 `D:\Apps\<软件名>`），必须先确认属性再决定删除方式。
 
 ### 7. 安全移入回收站（v2.0：Invoke-WcoRecycle）
 
@@ -204,7 +204,7 @@ v2.1：命名的处理器键（如 `7-Zip`、`WinRAR`）会读取默认值里的
 
 **判读逻辑**：
 - **良性**：实现 DLL 有有效的微软签名，或属于用户确认装过的软件
-- **bloatware**：实现路径（InprocServer32）含 360 / 2345 / HaoZip / KuaiZip / SoGou / QQPCMgr / AlibabaProtect / BaiduNetdisk / Meitu 等关键词
+- **bloatware**：实现路径（InprocServer32）或描述命中 `Get-WcoShellBloatPattern`（基于 `data/bloatware-catalog.json` 提取，排除日常高频工具与宽泛通用词）关键词
 - **未知**：都不是。**给用户看**，让用户确认是否认识/需要（不是自动禁用）
 
 ---
@@ -301,6 +301,9 @@ v2.1：直接运行即输出结果（旧版只定义函数不调用）。模板 
 | `Remove-WcoAppxPackage -Name [-AllUsers] [-Provisioned] [-Apply]` | 写 | 删除商店应用；拒绝框架包、不可移除包、系统签名包和必需组件（商店、WebView2、VCLibs、UI.Xaml、App Installer、Windows 安全中心等） | 不自动；undo.ps1 给出商店 / winget 重装提示 |
 | `Find-WcoLeftover -Name [-Publisher] [-InstallLocation]` | 读 | 卸载后残留候选打分（Bad / Questionable / Good / VeryGood）；≤4 个字符的名字不做模糊匹配；仍被其他已装程序引用的目录强扣分；跳过 junction | — |
 | `Get-WcoItemSizeMB` | 读 | 统计大小（不进入 junction） | — |
+| `Get-WcoAiDevTarget` | 读 | 返回统一去重的本地 AI 模型与开发框架/Agent 目录清单（`full_scan [T5E]/[T17]` 与 T17 单一事实源） | — |
+| `Get-WcoShellBloatPattern` | 读 | 从特征库提取 Shell 扩展审计关键词，自动过滤日常软件与宽泛噪声词（`full_scan [T16]` 与 T16 共用） | — |
+| `Get-WcoHiddenMsixWakeup` | 读 | 解析 `AppxManifest.xml`，检出隐藏（`AppListEntry="none"`）且带 `systemEvent`/`timer` + `FullTrust` 的后台唤醒配套包 | — |
 
 驱动包：没有自动删除函数。只读用 `pnputil /enum-drivers`；确需删除时（🔴 HIGH，先跑厂商卸载程序）手动 `pnputil /export-driver oemNN.inf <备份目录>` 再 `pnputil /delete-driver oemNN.inf`。
 

@@ -9,7 +9,9 @@ param(
     [switch]$Cleanup,
     [switch]$Apply
 )
-Import-Module (Join-Path $PSScriptRoot '..\lib\Wco.Common.psm1') -Force
+if (-not (Get-Module -Name 'Wco.Common')) {
+    Import-Module (Join-Path $PSScriptRoot '..\lib\Wco.Common.psm1')
+}
 
 # 1. 分析 WinSxS 可回收空间与是否建议清理（纯只读排查）
 function Measure-WinSxS {

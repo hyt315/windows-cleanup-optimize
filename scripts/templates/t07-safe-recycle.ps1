@@ -9,7 +9,9 @@ param(
     [string]$Label,
     [switch]$Apply
 )
-Import-Module (Join-Path $PSScriptRoot '..\lib\Wco.Common.psm1') -Force
+if (-not (Get-Module -Name 'Wco.Common')) {
+    Import-Module (Join-Path $PSScriptRoot '..\lib\Wco.Common.psm1')
+}
 $results = foreach ($p in $Path) { Invoke-WcoRecycle -Path $p -Label ($(if ($Label) { $Label } else { $p })) -Apply:$Apply }
 $results | Format-Table Label, SizeMB, Status, Reason -AutoSize -Wrap
 if ($Apply) {

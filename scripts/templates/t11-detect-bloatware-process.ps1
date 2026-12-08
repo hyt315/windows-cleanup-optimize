@@ -3,7 +3,9 @@
 # v2.1：标识来自 data/bloatware-catalog.json（Get-WcoBloatwareCatalog）；文件不存在时退回下方内置进程名单。
 #       同时匹配正在运行的进程、已注册的服务和计划任务。置信度 low 的家族只算"疑似，需实机确认"。
 param([string]$CatalogPath)
-Import-Module (Join-Path $PSScriptRoot '..\lib\Wco.Common.psm1') -Force
+if (-not (Get-Module -Name 'Wco.Common')) {
+    Import-Module (Join-Path $PSScriptRoot '..\lib\Wco.Common.psm1')
+}
 
 # 内置后备名单（catalog 缺失时使用，均按低置信度处理）
 $builtinProcesses = @(

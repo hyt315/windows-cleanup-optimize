@@ -7,7 +7,9 @@ param(
     [string[]]$Base = @("$env:ProgramFiles", "${env:ProgramFiles(x86)}", 'D:\Program Files', 'D:\Program Files (x86)', "$env:LOCALAPPDATA\Programs"),
     [double]$MinSizeMB = 0
 )
-Import-Module (Join-Path $PSScriptRoot '..\lib\Wco.Common.psm1') -Force
+if (-not (Get-Module -Name 'Wco.Common')) {
+    Import-Module (Join-Path $PSScriptRoot '..\lib\Wco.Common.psm1')
+}
 
 # 步骤 1：已安装程序 + 开始菜单快捷方式名 + 运行中进程（与 T3、full_scan 共用 Get-WcoInstalledIndex）
 $startMenuNames = @()

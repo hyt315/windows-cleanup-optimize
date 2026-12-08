@@ -3,7 +3,9 @@
 # v2.1：WMI 查全四类（__EventFilter、CommandLineEventConsumer、ActiveScriptEventConsumer、__FilterToConsumerBinding）；
 #       快捷方式检查覆盖桌面、开始菜单、任务栏固定和桌面 .url，命中标"待核实"（PWA 的 --app= 也会列出）。
 #       发现项只列出，不自动删除（删除 WMI 订阅不可逆，需逐项人工确认）。
-Import-Module (Join-Path $PSScriptRoot '..\lib\Wco.Common.psm1') -Force
+if (-not (Get-Module -Name 'Wco.Common')) {
+    Import-Module (Join-Path $PSScriptRoot '..\lib\Wco.Common.psm1')
+}
 
 function Find-HiddenPersistence {
     Write-Host "=== WMI 永久事件订阅（隐蔽自启动）==="

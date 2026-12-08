@@ -5,6 +5,24 @@
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/) 规范。
 
+## [2.2.3] - 2026-12-08
+
+架构收敛、去重修复与验证提速版（不新增破坏性变更，保持六阶段流程、公共模块与 25 个模板骨架不变）：消除全量扫描跨段体积双计、AI 清单漂移与 Shell 扩展旧误报名单，保留同进程内模块热缓存，统一 `t01`/`t02`/`t06` 直接执行契约，并并行化负对照与自测脚本以大幅压缩 CI 与本地验证耗时。
+
+### 修复与收敛
+- **单一事实源与去重（`Wco.Common.psm1`、`full_scan.ps1`、`t16`、`t17`、`t23`）**：
+  - `Wco.Common.psm1` 新增并导出 `Get-WcoAiDevTarget`（统一去重的本地 AI 模型与开发框架目录清单，`[T5E]`/`[T17]` 与 `t17` 共用且互不重合）与 `Get-WcoShellBloatPattern`（基于 `data/bloatware-catalog.json` 提取高置信 Shell 扩展审计关键词，自动剔除日常工具与宽泛通用词，消除 `BaiduNetdisk`/`Meitu` 等旧硬编码误报）；
+  - `full_scan.ps1` `Add-Finding` 按规范化路径去重（避免跨段重复统计导致 `[SUM]` 虚高）；`[T2]` 改为枚举全部非 `C:` 本地固定磁盘（不再硬编码 `D/E/F`，避免漏扫 `G:` 及以上或 Dev Drive）；`full_scan [T19]` 与 `t23` 第 4 节统一改调 `Get-WcoShortcutArgument`；顺手修复 `Get-WcoShortcutArgument` 在 Windows PowerShell 5.1 下 `-LiteralPath` + `-Recurse -Include` 忽略筛选导致非 `.lnk`/`.url` 文件触发大量 COM 异常的问题，以及 `t25` `-OutFile` 路径规范化的多参数 `TrimEnd` 兼容性问题。
+- **模板执行契约统一（`t01`、`t02`、`t06`）**：为仅定义函数的 `t01`/`t02`/`t06` 补充脚本级参数与 `$MyInvocation.InvocationName -ne '.'` 直接运行入口，兼顾直接 `-File` 运行与点源（dot-source）复用。
+
+### 性能优化
+- **保留同进程模块热缓存（`scripts/templates/t*.ps1`、`t24`）**：各模板由无条件 `Import-Module -Force` 改为 `if (-not (Get-Module -Name 'Wco.Common'))` 按需导入，使 `full_scan.ps1` 调用 `[EXT]` 扩展模板时延续 `$script:WcoSignerCache` 验签缓存；`t24` 新增 `-SkipWmi`（供主扫描跳过已在 `[T19]` 查过的 WMI 段）并将第 16/17 节 `AppxManifest.xml` 读盘合并为单次遍历。
+- **验证基础设施提速（`scripts/selftest.py`、`tests/negative_controls.py`）**：`selftest.py` 改为单进程批量解析全部 `.ps1`/`.psm1` AST，并修复复合动词（`ConvertTo-Wco*`/`ConvertFrom-Wco*`）引用校验正则；`negative_controls.py` 改为 `ThreadPoolExecutor` 并发运行且仅复制运行时必需目录。
+
+### 文档清理与测试
+- 清理 `references/scan-scripts.md` 过时示例与 T16 误报描述，并在第九节补充新导出函数；`references/bloatware-catalog.md` 补充 JSON 全量目录分工说明；
+- `tests/Wco.Residual.Tests.ps1` 新增 5 项回归测试覆盖单源 AI 清单去重、Shell 扩展误报过滤、`full_scan` 路径去重、`t24 -SkipWmi` 及 `t01`/`t02`/`t06` 直接执行。
+
 ## [2.2.2] - 2026-12-08
 
 小版本架构微调与实战排障经验沉淀：补齐隐藏 MSIX 后台唤醒组件审计、内存压缩/SysMain 停摆诊断、`ReparsePoint` 精细分类及全量扫描系统环境自检（核心 PnP 设备、`PATH` 健康度、断裂联接点），并将多点采样验证、第三方“软件搬家/优化脚本”暗伤排查与 Electron 缓存边界等通用经验系统写入参考手册与避坑库（90 条）。

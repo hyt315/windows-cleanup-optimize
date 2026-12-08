@@ -197,3 +197,75 @@ Describe 'v2.2.2 隐藏 MSIX 唤醒组件与 ReparsePoint 分类' {
         $t24 | Should -Match 'BackgroundAccessApplications'
     }
 }
+
+Describe 'v2.2.3 架构收敛：单源清单、误报隔离与直接可执行模板' {
+    It 'Get-WcoAiDevTarget 返回去重后的唯一路径，且覆盖 AIModel 与 AIDev 两类' {
+        $targets = @(Get-WcoAiDevTarget -UserProfile 'C:\Users\tester' -LocalAppData 'C:\Users\tester\AppData\Local' -AppData 'C:\Users\tester\AppData\Roaming')
+        $targets.Count | Should -BeGreaterThan 25
+        $norms = @($targets | ForEach-Object { $_.Path.Trim().TrimEnd([char[]]'\/').ToLowerInvariant() })
+        ($norms | Select-Object -Unique).Count | Should -Be $targets.Count
+        @($targets | Where-Object { $_.Category -eq 'AIModel' }).Count | Should -BeGreaterThan 5
+        @($targets | Where-Object { $_.Category -eq 'AIDev' }).Count | Should -BeGreaterThan 20
+        ($targets | ForEach-Object { $_.Label }) | Should -Contain 'Ollama Models'
+        ($targets | ForEach-Object { $_.Label }) | Should -Contain 'Gradle 依赖缓存'
+    }
+
+    It 'Get-WcoShellBloatPattern 剔除高误报常用软件与宽泛词，保留核心捆绑家族特征' {
+        $cat = Get-WcoBloatwareCatalog
+        $pats = @(Get-WcoShellBloatPattern -Catalog $cat)
+        $low = @($pats | ForEach-Object { $_.ToLowerInvariant() })
+        foreach ($safe in 'baidunetdisk', 'meitu', 'wps', 'quark', 'realtek', 'yundetectservice') {
+            $low | Should -Not -Contain $safe
+        }
+        foreach ($bloat in '360safe', 'haozip', 'alibabaprotect', 'kuaizip', 'mojingwallpaper') {
+            $low | Should -Contain $bloat
+        }
+    }
+
+    It 'full_scan 与 t16/t17/t23 统一走公共模块，无重复 AI 清单与硬编码误报名单' {
+        $fs = Get-Content -LiteralPath (Join-Path $script:repo 'scripts/full_scan.ps1') -Raw -Encoding UTF8
+        $fs | Should -Match 'Get-WcoAiDevTarget'
+        $fs | Should -Match 'Get-WcoShellBloatPattern'
+        $fs | Should -Match 'Get-WcoShortcutArgument'
+        $fs | Should -Match '\$script:findingByPath'
+        $fs | Should -Match 'DriveType\s*-eq\s*''Fixed'''
+        $fs | Should -Match 'SkipWmi\s*=\s*\$true'
+        $fs | Should -Not -Match 'BaiduNetdisk|Meitu'
+
+        $t16 = Get-Content -LiteralPath (Join-Path $script:repo 'scripts/templates/t16-audit-shell-extensions.ps1') -Raw -Encoding UTF8
+        $t16 | Should -Match 'Get-WcoShellBloatPattern'
+        $t16 | Should -Not -Match 'BaiduNetdisk|Meitu'
+
+        $t17 = Get-Content -LiteralPath (Join-Path $script:repo 'scripts/templates/t17-detect-ai-model-caches.ps1') -Raw -Encoding UTF8
+        $t17 | Should -Match 'Get-WcoAiDevTarget'
+
+        $t23 = Get-Content -LiteralPath (Join-Path $script:repo 'scripts/templates/t23-audit-browser-hijack.ps1') -Raw -Encoding UTF8
+        $t23 | Should -Match 'Get-WcoShortcutArgument'
+    }
+
+    It '模板保留已加载模块热缓存，t24 支持 -SkipWmi 且合并读取 AppxManifest' {
+        foreach ($f in 't23-audit-browser-hijack.ps1', 't24-audit-autostart-extended.ps1', 't25-inventory-programs.ps1') {
+            $txt = Get-Content -LiteralPath (Join-Path $script:repo "scripts/templates/$f") -Raw -Encoding UTF8
+            $txt | Should -Match "Get-Module -Name 'Wco\.Common'"
+            $txt | Should -Not -Match 'Import-Module .*Wco\.Common\.psm1.*-Force'
+        }
+        $t24 = Get-Content -LiteralPath (Join-Path $script:repo 'scripts/templates/t24-audit-autostart-extended.ps1') -Raw -Encoding UTF8
+        $t24 | Should -Match '\[switch\]\$SkipWmi'
+        $t24 | Should -Match '\$manifestCache'
+    }
+
+    It 't01/t02/t06 同时支持直接运行与点源加载' {
+        foreach ($f in 't01-scan-user-profile.ps1', 't02-scan-nonsystem-drive.ps1', 't06-test-reparsepoint.ps1') {
+            $txt = Get-Content -LiteralPath (Join-Path $script:repo "scripts/templates/$f") -Raw -Encoding UTF8
+            $txt | Should -Match '\$MyInvocation\.InvocationName\s*-ne\s*''\.'''
+        }
+        $tmpDir = Join-Path ([IO.Path]::GetTempPath()) ("wco_direct_" + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $tmpDir | Out-Null
+        try {
+            $out = & (Join-Path $script:repo 'scripts/templates/t06-test-reparsepoint.ps1') -Path $tmpDir 6>&1 | Out-String
+            $out | Should -Match '\[NORMAL\]'
+        } finally {
+            Remove-Item -LiteralPath $tmpDir -Force -ErrorAction SilentlyContinue
+        }
+    }
+}

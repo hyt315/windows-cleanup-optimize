@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""windows-cleanup-optimize 自测脚本（v2.2.1）
+"""windows-cleanup-optimize 自测脚本
 
 覆盖项：
 1. SKILL.md frontmatter 合法、正文 < 500 行、description ≤ 1024 字符
@@ -351,14 +351,14 @@ def check_counts(root: Path, template_count: int) -> str:
 
 def check_references(root: Path, template_count: int) -> str:
     mod = (root / "scripts" / "lib" / "Wco.Common.psm1").read_text(encoding="utf-8-sig")
-    defined = set(re.findall(r"(?m)^function ([A-Z][a-z]+-Wco[A-Za-z]+)", mod))
+    defined = set(re.findall(r"(?m)^function ([A-Z][A-Za-z]+-Wco[A-Za-z]+)", mod))
     exp = re.search(r"Export-ModuleMember -Function (.*)", mod, re.S)
-    exported = set(re.findall(r"[A-Z][a-z]+-Wco[A-Za-z]+", exp.group(1))) if exp else set()
+    exported = set(re.findall(r"[A-Z][A-Za-z]+-Wco[A-Za-z]+", exp.group(1))) if exp else set()
     sources = [root / "SKILL.md", root / "README.md", root / "README.en.md", root / "scripts" / "full_scan.ps1"]
     sources += sorted((root / "references").glob("*.md")) + sorted((root / "scripts" / "templates").glob("*.ps1"))
     for src in sources:
         text = src.read_text(encoding="utf-8-sig")
-        for fn in sorted(set(re.findall(r"\b([A-Z][a-z]+-Wco[A-Za-z]+)\b", text))):
+        for fn in sorted(set(re.findall(r"\b([A-Z][A-Za-z]+-Wco[A-Za-z]+)\b", text))):
             if fn not in defined:
                 return f"{src.relative_to(root)} 引用了公共模块里不存在的函数 {fn}"
             if src.suffix == ".ps1" and fn not in exported:
@@ -396,6 +396,29 @@ def check_ps1_syntax(ps1_path: Path) -> bool | None:
     return proc.returncode == 0
 
 
+def check_ps1_syntax_batch(ps1_paths: list[Path]) -> list[Path] | None:
+    """单次启动 PowerShell 批量解析全部脚本 AST，避免逐文件冷启动耗时。"""
+    pwsh = find_pwsh()
+    if not pwsh:
+        return None
+    with tempfile.TemporaryDirectory() as td:
+        list_file = Path(td) / "ps_files.txt"
+        list_file.write_text("\n".join(str(p) for p in ps1_paths), encoding="utf-8")
+        lf = str(list_file).replace("'", "''")
+        ps_cmd = (
+            f"$bad = 0; foreach ($p in [IO.File]::ReadAllLines('{lf}', [Text.Encoding]::UTF8)) {{ "
+            f"if (-not $p) {{ continue }}; $errs = $null; "
+            f"[void][System.Management.Automation.Language.Parser]::ParseFile($p, [ref]$null, [ref]$errs); "
+            f"if ($errs -and $errs.Count -gt 0) {{ Write-Output ('ERR|' + $p); $bad++ }} }}; "
+            f"if ($bad -gt 0) {{ exit 1 }}"
+        )
+        proc = subprocess.run([pwsh, "-NoProfile", "-Command", ps_cmd], capture_output=True, text=True)
+        bad = [Path(ln[4:].strip()) for ln in proc.stdout.splitlines() if ln.startswith("ERR|")]
+        if proc.returncode != 0 and not bad:
+            return [ps1_paths[0]]
+        return bad
+
+
 def check_python_ast(py_path: Path) -> bool:
     """Verify Python file syntax via ast.parse."""
     try:
@@ -411,18 +434,13 @@ def check_good() -> None:
     if problem:
         raise AssertionError(f"好夹具应通过，实际: {problem}")
 
-    # PS1 AST 语法校验（全部脚本）
+    # PS1 AST 语法校验（全部脚本单进程批量解析）
     ps_files = list((SKILL_ROOT / "scripts").rglob("*.ps1")) + list((SKILL_ROOT / "scripts").rglob("*.psm1")) + list((SKILL_ROOT / "tests").glob("*.ps1"))
-    skipped = False
-    for ps in ps_files:
-        ok = check_ps1_syntax(ps)
-        if ok is None:
-            skipped = True
-            break
-        if not ok:
-            raise AssertionError(f"{ps.relative_to(SKILL_ROOT)} 存在语法错误 (Syntax error)")
-    if skipped:
+    bad = check_ps1_syntax_batch(ps_files)
+    if bad is None:
         WARNINGS.append("SKIP：未找到 pwsh/powershell，PowerShell 语法检查已跳过")
+    elif bad:
+        raise AssertionError(f"{bad[0].relative_to(SKILL_ROOT)} 存在语法错误 (Syntax error)")
 
     # Python 语法校验
     for py_file in (SKILL_ROOT / "scripts").glob("*.py"):

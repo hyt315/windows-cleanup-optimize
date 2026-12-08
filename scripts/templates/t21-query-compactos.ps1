@@ -12,7 +12,9 @@ param(
     [switch]$Disable,
     [switch]$Apply
 )
-Import-Module (Join-Path $PSScriptRoot '..\lib\Wco.Common.psm1') -Force
+if (-not (Get-Module -Name 'Wco.Common')) {
+    Import-Module (Join-Path $PSScriptRoot '..\lib\Wco.Common.psm1')
+}
 
 # 1. 查询系统当前 CompactOS 压缩状态（纯只读）
 function Get-CompactOSState {

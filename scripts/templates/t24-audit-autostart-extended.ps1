@@ -1,14 +1,18 @@
-﻿# 模板 24：audit-autostart-extended（v2.2.2，纯只读）
+﻿# 模板 24：audit-autostart-extended（v2.2.3，纯只读）
 # 用法：
 #   .\t24-audit-autostart-extended.ps1                                   # 只在屏幕输出
 #   .\t24-audit-autostart-extended.ps1 -OutFile "$env:TEMP\wco\t24.txt"  # 另存报告（只允许写到 %TEMP%\wco 下）
+#   .\t24-audit-autostart-extended.ps1 -SkipWmi                          # 由 full_scan 调用时跳过已查过的 WMI 段
 # 覆盖 17 类自启/持久化位置（含隐藏 MSIX 唤醒组件）+ 孤儿任务/孤儿服务/重复自启通道/StartupApproved 幽灵/SCM 启动报错关联检测，详见 references/scan-scripts.md 第 24 节。
 # 本模板不修改任何注册表、任务、驱动或文件；每段独立 try/catch，权限不足写"需管理员，未检查"，绝不写"干净"。
 # 判读：IFEO、Winlogon、LSA、驱动类发现属于 HIGH，只报告，交给用户和安全软件判断。
 param(
-    [string]$OutFile
+    [string]$OutFile,
+    [switch]$SkipWmi
 )
-Import-Module (Join-Path $PSScriptRoot '..\lib\Wco.Common.psm1') -Force
+if (-not (Get-Module -Name 'Wco.Common')) {
+    Import-Module (Join-Path $PSScriptRoot '..\lib\Wco.Common.psm1')
+}
 
 if ($env:OS -ne 'Windows_NT') {
     Write-Host '本模板仅支持 Windows。'
@@ -635,26 +639,31 @@ Complete-Section $sec '没有非微软任务'
 $sec = '12 WMI 订阅'
 Write-Report ''
 Write-Report "=== $sec（root\subscription：__EventFilter / CommandLine / ActiveScript 消费者 / 绑定）==="
-try {
-    $wmi = Get-WcoWmiSubscription
-    if ($wmi.Status -eq 'AccessDenied') {
-        Add-Finding $sec '未检查' 'root\subscription' '需管理员，未检查'
-        Set-SectionState $sec '需管理员，未检查'
-    } elseif ($wmi.Status -ne 'OK') {
-        Add-Finding $sec '未检查' 'root\subscription' "查询失败：$($wmi.Message)（不代表干净）"
-        Set-SectionState $sec '查询失败（不代表干净）'
-    } else {
-        foreach ($i in @($wmi.Items)) {
-            if ($i.KnownDefault) { Write-Report "  [系统默认] $($i.Class) $($i.Name)"; continue }
-            $lvl = '关注'
-            if ($i.Class -eq '__EventFilter') { $lvl = '信息' }
-            Add-Finding $sec $lvl "$($i.Class): $($i.Name)" $i.Detail
+if ($SkipWmi) {
+    Write-Report '  （已由主扫描 [T19] 检查，此处跳过重复查询）'
+    Set-SectionState $sec '已由主扫描检查'
+} else {
+    try {
+        $wmi = Get-WcoWmiSubscription
+        if ($wmi.Status -eq 'AccessDenied') {
+            Add-Finding $sec '未检查' 'root\subscription' '需管理员，未检查'
+            Set-SectionState $sec '需管理员，未检查'
+        } elseif ($wmi.Status -ne 'OK') {
+            Add-Finding $sec '未检查' 'root\subscription' "查询失败：$($wmi.Message)（不代表干净）"
+            Set-SectionState $sec '查询失败（不代表干净）'
+        } else {
+            foreach ($i in @($wmi.Items)) {
+                if ($i.KnownDefault) { Write-Report "  [系统默认] $($i.Class) $($i.Name)"; continue }
+                $lvl = '关注'
+                if ($i.Class -eq '__EventFilter') { $lvl = '信息' }
+                Add-Finding $sec $lvl "$($i.Class): $($i.Name)" $i.Detail
+            }
         }
+    } catch {
+        Write-SectionError $sec $_ 'WMI 订阅'
     }
-} catch {
-    Write-SectionError $sec $_ 'WMI 订阅'
+    Complete-Section $sec '查询成功，没有第三方 WMI 订阅'
 }
-Complete-Section $sec '查询成功，没有第三方 WMI 订阅'
 
 # ================================================================ 13. 非微软驱动与孤儿服务/驱动
 $sec = '13 驱动'
@@ -764,6 +773,7 @@ Complete-Section $sec '没有强制开启的策略'
 $sec = '16 商店应用 StartupTask'
 Write-Report ''
 Write-Report "=== $sec（尽力而为：读当前用户包的 AppxManifest.xml 中 windows.startupTask）==="
+$manifestCache = @{}
 try {
     $pkgs = @(Get-AppxPackage -ErrorAction Stop)
     $stateMap = @{ 0 = '已禁用'; 1 = '已禁用（用户）'; 2 = '启用'; 3 = '已禁用（策略）'; 4 = '启用（策略）' }
@@ -774,6 +784,8 @@ try {
         if (-not (Test-Path -LiteralPath $mf -PathType Leaf)) { continue }
         $raw = $null
         try { $raw = [IO.File]::ReadAllText($mf) } catch { continue }
+        $mfKey = if ($pkg.PackageFullName) { $pkg.PackageFullName } else { $mf }
+        if ($raw) { $manifestCache[$mfKey] = $raw }
         if ($raw -notmatch '(?i)windows\.startupTask') { continue }
         $xml = $null
         try { $xml = [xml]$raw } catch { continue }
@@ -815,9 +827,12 @@ try {
         if ($pkg.Name -like 'Microsoft.*' -or $pkg.Name -like 'Windows.*') { continue }
         if (-not $pkg.InstallLocation) { continue }
         $mf = Join-Path $pkg.InstallLocation 'AppxManifest.xml'
-        if (-not (Test-Path -LiteralPath $mf -PathType Leaf)) { continue }
-        $raw = $null
-        try { $raw = [IO.File]::ReadAllText($mf) } catch { continue }
+        $mfKey = if ($pkg.PackageFullName) { $pkg.PackageFullName } else { $mf }
+        $raw = if ($manifestCache.ContainsKey($mfKey)) { $manifestCache[$mfKey] } else { $null }
+        if ($null -eq $raw) {
+            if (-not (Test-Path -LiteralPath $mf -PathType Leaf)) { continue }
+            try { $raw = [IO.File]::ReadAllText($mf) } catch { continue }
+        }
         $hit = Get-WcoHiddenMsixWakeup -ManifestXml $raw -PackageName $pkg.Name
         if (-not $hit) { continue }
 

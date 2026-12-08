@@ -1,5 +1,10 @@
-﻿# 模板 6：test-reparsepoint（v2.2.2，区分 Junction/SymbolicLink/断裂链接/云占位符）
-# 用法见 references/scan-scripts.md 第 6 节。
+﻿# 模板 6：test-reparsepoint（v2.2.3，区分 Junction/SymbolicLink/断裂链接/云占位符；支持直接运行与点源加载）
+# 用法：
+#   .\t06-test-reparsepoint.ps1 -Path "D:\Apps\Example"
+#   . .\t06-test-reparsepoint.ps1; Test-ReparsePoint "D:\Apps\Example"
+param(
+    [string]$Path
+)
 
 function Test-ReparsePoint {
     param([string]$Path)
@@ -26,4 +31,19 @@ function Test-ReparsePoint {
         Write-Host "[REPARSE/CLOUD-PLACEHOLDER] $Path (非传统 Junction，可能是云文件占位目录，勿按死链删除)"
     }
     return $true
+}
+
+if ($MyInvocation.InvocationName -ne '.') {
+    if ([string]::IsNullOrWhiteSpace($Path)) {
+        Write-Host '用法：.\t06-test-reparsepoint.ps1 -Path <目录路径>（或先 . .\t06-test-reparsepoint.ps1 再调用 Test-ReparsePoint <路径>）'
+    } else {
+        $isRp = Test-ReparsePoint -Path $Path
+        if (-not $isRp) {
+            if (Test-Path -LiteralPath $Path) {
+                Write-Host "[NORMAL] $Path (普通目录/文件，非 ReparsePoint)"
+            } else {
+                Write-Host "[ABSENT] $Path (路径不存在)"
+            }
+        }
+    }
 }

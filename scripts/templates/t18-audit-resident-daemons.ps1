@@ -5,7 +5,9 @@
 param(
     [string[]]$ServiceName = @('YunDetectService', 'XLServicePlatform', 'ThunderNetwork', 'wpscloudsvr', 'AlibabaProtect')
 )
-Import-Module (Join-Path $PSScriptRoot '..\lib\Wco.Common.psm1') -Force
+if (-not (Get-Module -Name 'Wco.Common')) {
+    Import-Module (Join-Path $PSScriptRoot '..\lib\Wco.Common.psm1')
+}
 
 function Find-StubbornService {
     param([string[]]$Name)

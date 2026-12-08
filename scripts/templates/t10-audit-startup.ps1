@@ -8,7 +8,9 @@ param(
     [int]$Top = 30,
     [switch]$IncludeMicrosoftTasks
 )
-Import-Module (Join-Path $PSScriptRoot '..\lib\Wco.Common.psm1') -Force
+if (-not (Get-Module -Name 'Wco.Common')) {
+    Import-Module (Join-Path $PSScriptRoot '..\lib\Wco.Common.psm1')
+}
 
 function Format-ApprovedState {
     param($Item)

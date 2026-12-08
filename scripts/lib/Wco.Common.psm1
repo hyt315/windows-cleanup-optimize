@@ -1794,7 +1794,7 @@ function Get-WcoShortcutArgument {
     $indirect = '(?i)\\(cmd|wscript|cscript|mshta|rundll32|powershell|explorer)\.exe$'
     $urlArg = '(?i)https?://|www\.|\.(com|cn|net|html?)\b'
     foreach ($d in $dirs) {
-        foreach ($f in @(Get-ChildItem -LiteralPath $d -Recurse -Force -Include '*.lnk', '*.url' -ErrorAction SilentlyContinue)) {
+        foreach ($f in @(Get-ChildItem -LiteralPath $d -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in @('.lnk', '.url') })) {
             if ($f.Extension -ieq '.url') {
                 if ($d -match '(?i)desktop') {
                     $u = (Select-String -LiteralPath $f.FullName -Pattern '^URL=(.*)$' -ErrorAction SilentlyContinue | Select-Object -First 1)
@@ -1982,6 +1982,142 @@ function Get-WcoHiddenMsixWakeup {
     }
 }
 
+function Get-WcoAiDevTarget {
+    <#
+    .SYNOPSIS
+        只读：返回统一去重的本地 AI 模型与开发框架/Agent 缓存目录清单（full_scan [T5E]/[T17] 与 t17 单一事实源）。
+    #>
+    param(
+        [string]$UserProfile = $env:USERPROFILE,
+        [string]$LocalAppData = $env:LOCALAPPDATA,
+        [string]$AppData = $env:APPDATA
+    )
+    $specs = @(
+        # AIModel：官方环境变量可迁或高体积大模型/包缓存（对应 [T5E]）
+        @{ Label = 'Ollama Models';            Base = 'UP';  Rel = '.ollama\models';                           Category = 'AIModel'; Note = 'Ollama本地模型，可通过OLLAMA_MODELS环境变量官方迁移D盘' },
+        @{ Label = 'LM Studio Models';         Base = 'UP';  Rel = '.lmstudio\models';                         Category = 'AIModel'; Note = 'LM Studio本地模型目录，可在应用设置修改模型存储路径' },
+        @{ Label = 'Hugging Face Cache';       Base = 'UP';  Rel = '.cache\huggingface';                       Category = 'AIModel'; Note = 'HF模型与数据缓存，可通过HF_HOME环境变量官方迁移D盘' },
+        @{ Label = 'ModelScope Cache';         Base = 'UP';  Rel = '.cache\modelscope';                        Category = 'AIModel'; Note = '魔搭模型缓存，可通过MODELSCOPE_CACHE环境变量官方迁移D盘' },
+        @{ Label = 'PyTorch Cache';            Base = 'UP';  Rel = '.cache\torch';                             Category = 'AIModel'; Note = 'PyTorch预训练权重缓存，可通过TORCH_HOME环境变量官方迁移D盘' },
+        @{ Label = 'Python uv Cache';          Base = 'LAD'; Rel = 'uv\cache';                                 Category = 'AIModel'; Note = 'uv包管理器缓存，可运行uv cache prune修剪或UV_CACHE_DIR迁移' },
+        @{ Label = 'Android AVD Emulators';    Base = 'UP';  Rel = '.android\avd';                             Category = 'AIModel'; Note = '安卓虚拟设备镜像，可通过ANDROID_AVD_HOME官方迁移D盘' },
+        # AIDev：开发框架与 2025-2026 主流 AI IDE / Agent 目录（对应 [T17]，与 [T5E] 零重合）
+        @{ Label = 'Gradle 依赖缓存';           Base = 'UP';  Rel = '.gradle\caches';                           Category = 'AIDev';   Note = 'Gradle 依赖缓存，可通过 GRADLE_USER_HOME 迁移 Dev Drive' },
+        @{ Label = 'Cursor WorkspaceStorage';  Base = 'AD';  Rel = 'Cursor\User\workspaceStorage';             Category = 'AIDev';   Note = '' },
+        @{ Label = 'Windsurf WorkspaceStorage';Base = 'AD';  Rel = 'Windsurf\User\workspaceStorage';           Category = 'AIDev';   Note = '' },
+        @{ Label = 'Trae-CN 隐藏';             Base = 'UP';  Rel = '.trae-cn';                                 Category = 'AIDev';   Note = '' },
+        @{ Label = 'TRAE SOLO CN';             Base = 'AD';  Rel = 'TRAE SOLO CN';                             Category = 'AIDev';   Note = '' },
+        @{ Label = 'WorkBuddy 主目录';         Base = 'UP';  Rel = '.workbuddy';                               Category = 'AIDev';   Note = '' },
+        @{ Label = 'WorkBuddy AI';             Base = 'UP';  Rel = '.workbuddy-ai';                            Category = 'AIDev';   Note = '' },
+        @{ Label = 'WorkBuddy 安装';           Base = 'LAD'; Rel = 'Programs\WorkBuddy';                       Category = 'AIDev';   Note = '' },
+        @{ Label = 'CatPaw (.meituan-catpaw)'; Base = 'UP';  Rel = '.meituan-catpaw';                          Category = 'AIDev';   Note = '' },
+        @{ Label = 'DoubaoWork';               Base = 'LAD'; Rel = 'DoubaoWork';                               Category = 'AIDev';   Note = '' },
+        @{ Label = 'DeepSeek Harness (.dsh)';  Base = 'UP';  Rel = '.dsh';                                     Category = 'AIDev';   Note = '' },
+        @{ Label = 'MiniMax';                  Base = 'UP';  Rel = '.minimax';                                 Category = 'AIDev';   Note = '' },
+        @{ Label = 'Mavis';                    Base = 'UP';  Rel = '.mavis';                                   Category = 'AIDev';   Note = '' },
+        @{ Label = 'CodeArts';                 Base = 'UP';  Rel = '.codearts';                                Category = 'AIDev';   Note = '' },
+        @{ Label = 'CodeArts Doer';            Base = 'UP';  Rel = '.codeartsdoer';                            Category = 'AIDev';   Note = '' },
+        @{ Label = 'Qoder 国际';               Base = 'AD';  Rel = 'Qoder';                                    Category = 'AIDev';   Note = '' },
+        @{ Label = 'QoderWork CN';             Base = 'AD';  Rel = 'QoderWork CN';                             Category = 'AIDev';   Note = '' },
+        @{ Label = 'QoderCN';                  Base = 'AD';  Rel = 'QoderCN';                                  Category = 'AIDev';   Note = '' },
+        @{ Label = 'Qoder stable';             Base = 'AD';  Rel = 'com.qoder.app.stable';                     Category = 'AIDev';   Note = '' },
+        @{ Label = 'Qoder CN stable';          Base = 'AD';  Rel = 'com.qodercn.app.stable';                   Category = 'AIDev';   Note = '' },
+        @{ Label = 'OpenCode';                 Base = 'LAD'; Rel = 'Programs\OpenCode';                        Category = 'AIDev';   Note = '' },
+        @{ Label = 'Antigravity';              Base = 'LAD'; Rel = 'Programs\antigravity';                     Category = 'AIDev';   Note = '' },
+        @{ Label = 'Claude Code';              Base = 'UP';  Rel = '.claude';                                  Category = 'AIDev';   Note = '' },
+        @{ Label = 'Codex CLI';                Base = 'UP';  Rel = '.codex';                                   Category = 'AIDev';   Note = '' },
+        @{ Label = 'Gemini CLI';               Base = 'UP';  Rel = '.gemini';                                  Category = 'AIDev';   Note = '' },
+        @{ Label = 'CherryStudio';             Base = 'UP';  Rel = '.cherrystudio';                            Category = 'AIDev';   Note = '' },
+        @{ Label = 'HanaAgent';                Base = 'LAD'; Rel = 'Programs\HanaAgent';                       Category = 'AIDev';   Note = '' },
+        @{ Label = 'ZCode 工作';               Base = 'UP';  Rel = '.zcode';                                   Category = 'AIDev';   Note = '' },
+        @{ Label = '本地 Python';              Base = 'LAD'; Rel = 'Programs\Python';                          Category = 'AIDev';   Note = '' }
+    )
+    $bases = @{ UP = $UserProfile; LAD = $LocalAppData; AD = $AppData }
+    $out = New-Object System.Collections.Generic.List[object]
+    $seen = @{}
+    foreach ($s in $specs) {
+        $root = $bases[$s.Base]
+        if ([string]::IsNullOrWhiteSpace($root)) { continue }
+        $fullPath = Join-Path $root $s.Rel
+        $norm = $fullPath.Trim().TrimEnd([char[]]'\/').ToLowerInvariant()
+        if ($seen.ContainsKey($norm)) { continue }
+        $seen[$norm] = $true
+        $note = if ($s.Note) { $s.Note } else { "需要用户确认是否在用：$($s.Label)" }
+        [void]$out.Add([pscustomobject]@{
+            Label    = $s.Label
+            Path     = $fullPath
+            Category = $s.Category
+            Note     = $note
+        })
+    }
+    return $out.ToArray()
+}
+
+function Get-WcoShellBloatPattern {
+    <#
+    .SYNOPSIS
+        只读：从 bloatware-catalog.json 提取 Shell 扩展审计关键词，过滤高误报日常工具与宽泛通用词（t16 与 full_scan [T16] 共用）。
+    #>
+    param(
+        $Catalog = $null,
+        [string[]]$ExcludePattern = @(
+            'BaiduNetdisk', 'Meitu', 'wps', 'Quark', 'Thunder', 'Tencent', 'Microsoft', 'Windows', 'Shell', 'Explorer',
+            'realtek', 'phoenix', 'infocenter', 'computercenter', 'commandtools', 'master_ai_main', 'AERTSrv',
+            'guardhp', 'FoxitReader', 'YunDetectService'
+        )
+    )
+    $fallback = @(
+        '360Safe', '2345Explorer', '2345Pic', 'HaoZip', 'KuaiZip', 'FlashCenter',
+        'SogouService', 'QQPCMgr', 'LDSMain', 'MojingWallpaper', 'HaoZhuoDao',
+        'TodayHot', 'NewsPush', 'AlibabaProtect', 'KSafe', 'KXETray'
+    )
+    if ($null -eq $Catalog) {
+        try { $Catalog = Get-WcoBloatwareCatalog } catch { $Catalog = $null }
+    }
+    if ($null -eq $Catalog -or -not (Get-WcoProp $Catalog 'families')) {
+        return $fallback
+    }
+
+    $skipFamilyIds = @(
+        'baidu-netdisk', 'meitu', 'kingsoft-wps', 'quark', 'xunlei-thunder',
+        'foxit-reader-free', 'tencent-qqpinyin', 'tencent-qqdownload', 'tencent-qqbrowser',
+        'sogou-input', 'drivethelife-disguise'
+    )
+    $noiseTokens = @(
+        'setup', 'update', 'updater', 'helper', 'service', 'client', 'launcher',
+        'browser', 'player', 'reader', 'viewer', 'cleaner', 'boost', 'guard',
+        'tray', 'main', 'core', 'daemon', 'agent', 'server', 'monitor', 'crash',
+        'uninst', 'uninstall', 'install', 'installer', 'plugin', 'common', 'cloud',
+        'desktop', 'center', 'manager', 'assistant', 'protect', 'repair', 'driver',
+        'office'
+    )
+    $excludeSet = @{}
+    foreach ($ex in $ExcludePattern) {
+        if (-not [string]::IsNullOrWhiteSpace($ex)) { $excludeSet[$ex.Trim().ToLowerInvariant()] = $true }
+    }
+    foreach ($nt in $noiseTokens) { $excludeSet[$nt] = $true }
+
+    $picked = @{}
+    foreach ($fb in $fallback) {
+        if (-not $excludeSet.ContainsKey($fb.ToLowerInvariant())) { $picked[$fb.ToLowerInvariant()] = $fb }
+    }
+    foreach ($fam in @($Catalog.families)) {
+        $fid = [string](Get-WcoProp $fam 'id')
+        if (-not $fid) { continue }
+        if ($fid -match '^(oem-|store-promo-)' -or ($skipFamilyIds -contains $fid)) { continue }
+        foreach ($field in @('processes', 'services', 'drivers', 'shell_extensions')) {
+            foreach ($raw in @(Get-WcoListProp $fam $field)) {
+                $tok = ([string]$raw -replace '(?i)\.(exe|dll|sys)$', '').Trim()
+                if ($tok.Length -lt 4 -or $tok -match '[\\/:*?]') { continue }
+                $low = $tok.ToLowerInvariant()
+                if ($excludeSet.ContainsKey($low)) { continue }
+                if (-not $picked.ContainsKey($low)) { $picked[$low] = $tok }
+            }
+        }
+    }
+    return @($picked.Values | Sort-Object)
+}
+
 Export-ModuleMember -Function Get-WcoProp, Test-WcoAdmin, Start-WcoSession, Get-WcoSession, Import-WcoSession, Add-WcoChange, Export-WcoUndo,
     Measure-WcoDirectory, Get-WcoRecycleBinPolicy, Get-WcoItemSizeMB, Invoke-WcoRecycle,
     Set-WcoServiceStartType, Remove-WcoService, Set-WcoRegistryValue, Remove-WcoRegistryKey, Test-WcoProtectedRegistryKey,
@@ -1991,4 +2127,4 @@ Export-ModuleMember -Function Get-WcoProp, Test-WcoAdmin, Start-WcoSession, Get-
     Test-WcoPathUnder, Get-WcoInstalledIndex, Get-WcoResidualStatus,
     Get-WcoFileSigner, Get-WcoWmiSubscription, Get-WcoShortcutArgument, Get-WcoShellExtension, Get-WcoBloatwareCatalog,
     Resolve-WcoExecutablePath, Get-WcoListProp, Test-WcoIdMatch, Get-WcoReparseAncestor, Get-WcoCatalogHit,
-    Get-WcoHiddenMsixWakeup
+    Get-WcoHiddenMsixWakeup, Get-WcoAiDevTarget, Get-WcoShellBloatPattern

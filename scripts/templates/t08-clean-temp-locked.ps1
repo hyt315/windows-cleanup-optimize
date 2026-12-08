@@ -1,6 +1,8 @@
 ﻿# 模板 8：clean-temp-locked（v2.0：逐项走 Invoke-WcoRecycle，被占用的跳过；默认只演练）
 param([switch]$Apply)
-Import-Module (Join-Path $PSScriptRoot '..\lib\Wco.Common.psm1') -Force
+if (-not (Get-Module -Name 'Wco.Common')) {
+    Import-Module (Join-Path $PSScriptRoot '..\lib\Wco.Common.psm1')
+}
 $tempPath = "$env:LOCALAPPDATA\Temp"
 $stat = @{}
 Get-ChildItem $tempPath -Force -ErrorAction SilentlyContinue | ForEach-Object {

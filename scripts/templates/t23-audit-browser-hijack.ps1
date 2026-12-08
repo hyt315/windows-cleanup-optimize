@@ -11,6 +11,9 @@ param(
 )
 
 $ErrorActionPreference = 'Continue'
+if (-not (Get-Module -Name 'Wco.Common')) {
+    Import-Module (Join-Path $PSScriptRoot '..\lib\Wco.Common.psm1')
+}
 $script:Lines = New-Object System.Collections.Generic.List[string]
 $script:Attention = New-Object System.Collections.Generic.List[string]
 $script:Counts = [ordered]@{}
@@ -224,40 +227,21 @@ foreach ($p in $nmRoots) {
 
 # === 4. 浏览器快捷方式参数 ===
 $sec = '快捷方式网址参数'
-Write-Line "`n=== 4. 浏览器快捷方式 (.lnk) 网址参数（桌面 / 开始菜单 / 任务栏固定）==="
+Write-Line "`n=== 4. 浏览器 / 脚本快捷方式网址参数（桌面 / 开始菜单 / 任务栏固定，共用 Get-WcoShortcutArgument）==="
 Add-Count $sec 0
 try {
-    $lnkDirs = @(
-        [Environment]::GetFolderPath('Desktop'),
-        [Environment]::GetFolderPath('CommonDesktopDirectory'),
-        [Environment]::GetFolderPath('StartMenu'),
-        [Environment]::GetFolderPath('CommonStartMenu'),
-        (Join-Path ([string]$env:APPDATA) 'Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar')
-    ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -Unique
-    $shell = $null
-    try { $shell = New-Object -ComObject WScript.Shell } catch { $shell = $null }
-    if ($null -eq $shell) {
-        Write-Line "  无法创建 WScript.Shell（非 Windows 或 COM 不可用），未检查" -Color Yellow
-    } else {
-        $browserExe = '(?i)\\(chrome|msedge|firefox|360se|360chrome|qqbrowser)\.exe$'
-        $lnkHit = 0
-        foreach ($d in $lnkDirs) {
-            foreach ($f in @(Get-ChildItem -LiteralPath $d -Recurse -Force -Filter '*.lnk' -ErrorAction SilentlyContinue)) {
-                try {
-                    $lnk = $shell.CreateShortcut($f.FullName)
-                    if ($lnk.TargetPath -match $browserExe -and $lnk.Arguments -match '(?i)https?://') {
-                        Write-Line ("  [待核实] {0}`n      目标：{1}`n      参数：{2}" -f $f.FullName, $lnk.TargetPath, $lnk.Arguments) -Color Red
-                        Add-Count $sec
-                        Add-Attention ("快捷方式带网址参数：{0} -> {1}" -f $f.FullName, $lnk.Arguments)
-                        $lnkHit++
-                    }
-                } catch {
-                    Write-Line ("  读取失败：{0}" -f $f.FullName) -Color Yellow
-                }
-            }
-        }
-        if ($lnkHit -eq 0) { Write-Line "  （未发现浏览器快捷方式带 http/https 参数）" }
+    $lnkHits = @(Get-WcoShortcutArgument)
+    $susLnk = @($lnkHits | Where-Object { $_.Flag -eq '待核实' })
+    $urlIcons = @($lnkHits | Where-Object { $_.Flag -ne '待核实' })
+    foreach ($h in $susLnk) {
+        Write-Line ("  [待核实] {0}`n      目标：{1}`n      参数：{2}" -f $h.Path, $h.Target, $h.Arguments) -Color Red
+        Add-Count $sec
+        Add-Attention ("快捷方式带网址参数：{0} -> {1}" -f $h.Path, $h.Arguments)
     }
+    foreach ($u in $urlIcons) {
+        Write-Line ("  [信息] {0}：{1} -> {2}" -f $u.Flag, $u.Path, $u.Arguments)
+    }
+    if ($susLnk.Count -eq 0) { Write-Line "  （未发现浏览器/脚本快捷方式带可疑网址参数）" }
 } catch {
     Write-Line ("  快捷方式检查失败：{0}" -f $_.Exception.Message) -Color Yellow
 }

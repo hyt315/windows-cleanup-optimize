@@ -21,7 +21,9 @@ param(
 )
 
 $ErrorActionPreference = 'Continue'
-Import-Module (Join-Path $PSScriptRoot '..\lib\Wco.Common.psm1') -Force
+if (-not (Get-Module -Name 'Wco.Common')) {
+    Import-Module (Join-Path $PSScriptRoot '..\lib\Wco.Common.psm1')
+}
 
 $script:Lines = New-Object System.Collections.Generic.List[string]
 function Write-Line {
@@ -407,7 +409,7 @@ if ($OutFile) {
     $outDir = Join-Path $tempRoot 'wco'
     $target = if ([IO.Path]::IsPathRooted($OutFile)) { $OutFile } else { Join-Path $outDir (Split-Path -Leaf $OutFile) }
     $full = [IO.Path]::GetFullPath($target)
-    $dirFull = [IO.Path]::GetFullPath($outDir).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
+    $dirFull = [IO.Path]::GetFullPath($outDir).TrimEnd([char[]]'\/') + [IO.Path]::DirectorySeparatorChar
     if (-not $full.StartsWith($dirFull, [StringComparison]::OrdinalIgnoreCase)) {
         Write-Host "-OutFile 只能写到 $outDir 下，已忽略：$OutFile" -ForegroundColor Yellow
     } else {

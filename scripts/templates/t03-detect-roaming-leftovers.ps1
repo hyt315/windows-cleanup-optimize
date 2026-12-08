@@ -4,7 +4,9 @@
 #         旧版双向子串匹配会把 Go 当成 Google 的一部分、把 QQ 当成 QQMusic；体积改用 Measure-WcoDirectory。
 #         名称对不上只算"疑似残留"（🟡），不是可删结论。
 param([double]$MinSizeMB = 0)
-Import-Module (Join-Path $PSScriptRoot '..\lib\Wco.Common.psm1') -Force
+if (-not (Get-Module -Name 'Wco.Common')) {
+    Import-Module (Join-Path $PSScriptRoot '..\lib\Wco.Common.psm1')
+}
 
 # 步骤 1：已安装程序 + 开始菜单快捷方式名 + 运行中进程
 $startMenuNames = @()

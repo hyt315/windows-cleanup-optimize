@@ -18,7 +18,7 @@
 
 .NOTES
     作者：windows-cleanup-optimize 团队
-    版本：v2.2.2
+    版本：v2.2.3
     依赖：Windows 10/11 + PowerShell 5.1+ + 标准命令行工具（powercfg）
 #>
 
@@ -49,6 +49,7 @@ $ts = Get-Date -Format 'yyyyMMdd_HHmmss'
 $report = Join-Path $OutDir "full_scan_$ts.txt"
 $script:lines  = New-Object 'System.Collections.Generic.List[string]'
 $script:findings = New-Object 'System.Collections.Generic.List[object]'
+$script:findingByPath = @{}
 $script:startTime = Get-Date
 # 体积缓存（完整路径 → 字节）：AppData 只遍历一次，后面各段直接复用
 $script:sizeCache = @{}
@@ -65,11 +66,28 @@ function MB($b) { if ($null -eq $b -or $b -eq 0) { '0 MB' } else { '{0:N1} MB' -
 function GB($b) { if ($null -eq $b -or $b -eq 0) { '0 MB' } else { '{0:N2} GB' -f ($b/1GB) } }
 
 function Add-Finding($tpl, $type, $level, $path, $size, $lastWrite, $note) {
-    $script:findings.Add([PSCustomObject]@{
+    $sizeMB = [math]::Round($size / 1MB, 1)
+    $norm = if ([string]::IsNullOrWhiteSpace($path)) { '' } else { ([string]$path).Trim().TrimEnd([char[]]'\/').ToLowerInvariant() }
+    if ($norm -and $script:findingByPath.ContainsKey($norm)) {
+        $existing = $script:findingByPath[$norm]
+        # 同路径去重：不重复累加体积；若新发现语义更具体（如 T5E/T17 覆盖泛化的 T3/T4），原地更新描述
+        if ($existing.Template -in @('T3', 'T4') -and $tpl -notin @('T3', 'T4')) {
+            $existing.Template = $tpl
+            $existing.Type = $type
+            $existing.Level = $level
+            $existing.Note = $note
+        }
+        if ($sizeMB -gt $existing.SizeMB) { $existing.SizeMB = $sizeMB }
+        if ($existing.LastWrite -in @('', 'n/a') -and $lastWrite -and $lastWrite -ne 'n/a') { $existing.LastWrite = $lastWrite }
+        return
+    }
+    $item = [PSCustomObject]@{
         Template = $tpl; Type = $type; Level = $level
-        Path = $path; SizeMB = [math]::Round($size/1MB, 1)
+        Path = $path; SizeMB = $sizeMB
         LastWrite = $lastWrite; Note = $note
-    })
+    }
+    $script:findings.Add($item)
+    if ($norm) { $script:findingByPath[$norm] = $item }
 }
 
 # 分段状态：全局 SilentlyContinue 会把出错的段吞掉，显示成"未检测到"。每段开头调用 Enter-ScanSection，
@@ -209,8 +227,10 @@ if ($Quick) { Log "=== [T2] 已跳过（-Quick：不递归统计非系统盘和�
 # ===== [T2] 非系统盘 =====
 Enter-ScanSection 'T2'
 Log "=== [T2] 非系统盘根目录 ==="
-foreach ($letter in @('D','E','F')) {
-    $root = "${letter}:\"
+$nonSysDrives = @([IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq 'Fixed' -and $_.IsReady -and $_.Name -notlike 'C:*' } | Sort-Object Name)
+foreach ($drv in $nonSysDrives) {
+    $root = $drv.RootDirectory.FullName
+    $letter = $drv.Name.TrimEnd([char[]]'\:')
     if (-not (Test-Path -LiteralPath $root)) { continue }
     Log "  --- ${letter} 盘 ---"
     $rows = @()
@@ -298,21 +318,14 @@ Log ""
 # ===== [T5E] AI 模型缓存与虚拟磁盘 =====
 Enter-ScanSection 'T5E'
 Log "=== [T5E] AI 模型缓存与虚拟磁盘 ==="
-$aiTargets = @(
-    @{N='Ollama Models'; P="$env:USERPROFILE\.ollama\models"; Note='Ollama本地模型，可通过OLLAMA_MODELS环境变量官方迁移D盘'},
-    @{N='Hugging Face Cache'; P="$env:USERPROFILE\.cache\huggingface"; Note='HF模型与数据缓存，可通过HF_HOME环境变量官方迁移D盘'},
-    @{N='ModelScope Cache'; P="$env:USERPROFILE\.cache\modelscope"; Note='魔搭模型缓存，可通过MODELSCOPE_CACHE环境变量官方迁移D盘'},
-    @{N='PyTorch Cache'; P="$env:USERPROFILE\.cache\torch"; Note='PyTorch预训练权重缓存，可通过TORCH_HOME环境变量官方迁移D盘'},
-    @{N='Python uv Cache'; P="$env:LOCALAPPDATA\uv\cache"; Note='uv包管理器缓存，可运行uv cache prune修剪或UV_CACHE_DIR迁移'},
-    @{N='Android AVD Emulators'; P="$env:USERPROFILE\.android\avd"; Note='安卓虚拟设备镜像，可通过ANDROID_AVD_HOME官方迁移D盘'}
-)
-foreach ($item in $aiTargets) {
-    if (Test-Path -LiteralPath $item.P) {
-        $s = Get-DirSize $item.P
+$aiModelTargets = @(Get-WcoAiDevTarget | Where-Object { $_.Category -eq 'AIModel' })
+foreach ($item in $aiModelTargets) {
+    if (Test-Path -LiteralPath $item.Path) {
+        $s = Get-DirSize $item.Path
         if ($s -ge 50MB) {
-            $lw = (Get-Item -LiteralPath $item.P -Force).LastWriteTime
-            Log ("  [T5E-AI] {0,-8}  {1}  (写 {2:yyyy-MM-dd})" -f (MB $s), $item.N, $lw)
-            Add-Finding 'T5E' 'AI与虚拟化缓存' '🟡' $item.P $s $lw.ToString('yyyy-MM-dd') $item.Note
+            $lw = (Get-Item -LiteralPath $item.Path -Force).LastWriteTime
+            Log ("  [T5E-AI] {0,-8}  {1}  (写 {2:yyyy-MM-dd})" -f (MB $s), $item.Label, $lw)
+            Add-Finding 'T5E' 'AI与虚拟化缓存' '🟡' $item.Path $s $lw.ToString('yyyy-MM-dd') $item.Note
         }
     }
 }
@@ -388,48 +401,14 @@ Log ""
 # ===== [T17] 本地 AI 框架缓存 =====
 Enter-ScanSection 'T17'
 Log "=== [T17] 本地 AI / 开发框架缓存 ==="
-$aiTargets = @(
-    @{L='Ollama';P="$env:USERPROFILE\.ollama\models"},
-    @{L='LM Studio';P="$env:USERPROFILE\.lmstudio\models"},
-    @{L='HuggingFace';P="$env:USERPROFILE\.cache\huggingface"},
-    @{L='PyTorch 权重缓存';P="$env:USERPROFILE\.cache\torch"},
-    @{L='uv 包缓存';P="$env:LOCALAPPDATA\uv\cache"},
-    @{L='Android AVD 镜像';P="$env:USERPROFILE\.android\avd"},
-    @{L='Cursor WorkspaceStorage';P="$env:APPDATA\Cursor\User\workspaceStorage"},
-    @{L='Windsurf WorkspaceStorage';P="$env:APPDATA\Windsurf\User\workspaceStorage"},
-    @{L='Trae-CN 隐藏';P="$env:USERPROFILE\.trae-cn"},
-    @{L='TRAE SOLO CN';P="$env:APPDATA\TRAE SOLO CN"},
-    @{L='WorkBuddy 主目录';P="$env:USERPROFILE\.workbuddy"},
-    @{L='WorkBuddy AI';P="$env:USERPROFILE\.workbuddy-ai"},
-    @{L='WorkBuddy 安装';P="$env:LOCALAPPDATA\Programs\WorkBuddy"},
-    @{L='CatPaw (.meituan-catpaw)';P="$env:USERPROFILE\.meituan-catpaw"},
-    @{L='DoubaoWork';P="$env:LOCALAPPDATA\DoubaoWork"},
-    @{L='DeepSeek Harness (.dsh)';P="$env:USERPROFILE\.dsh"},
-    @{L='MiniMax';P="$env:USERPROFILE\.minimax"},
-    @{L='Mavis';P="$env:USERPROFILE\.mavis"},
-    @{L='CodeArts';P="$env:USERPROFILE\.codearts"},
-    @{L='CodeArts Doer';P="$env:USERPROFILE\.codeartsdoer"},
-    @{L='Qoder 国际';P="$env:APPDATA\Qoder"},
-    @{L='QoderWork CN';P="$env:APPDATA\QoderWork CN"},
-    @{L='QoderCN';P="$env:APPDATA\QoderCN"},
-    @{L='Qoder stable';P="$env:APPDATA\com.qoder.app.stable"},
-    @{L='Qoder CN stable';P="$env:APPDATA\com.qodercn.app.stable"},
-    @{L='OpenCode';P="$env:LOCALAPPDATA\Programs\OpenCode"},
-    @{L='Antigravity';P="$env:LOCALAPPDATA\Programs\antigravity"},
-    @{L='Claude Code';P="$env:USERPROFILE\.claude"},
-    @{L='Codex CLI';P="$env:USERPROFILE\.codex"},
-    @{L='Gemini CLI';P="$env:USERPROFILE\.gemini"},
-    @{L='CherryStudio';P="$env:USERPROFILE\.cherrystudio"},
-    @{L='HanaAgent';P="$env:LOCALAPPDATA\Programs\HanaAgent"},
-    @{L='ZCode 工作';P="$env:USERPROFILE\.zcode"},
-    @{L='本地 Python';P="$env:LOCALAPPDATA\Programs\Python"}
-)
-foreach ($t in $aiTargets) {
-    if ($t.P -and (Test-Path -LiteralPath $t.P)) {
-        $s = Get-DirSize $t.P
+# v2.2.3：与 [T5E]、T17 共用 Get-WcoAiDevTarget；这里只扫 AIDev 组，避免与 [T5E] 重复统计体积
+$aiDevTargets = @(Get-WcoAiDevTarget | Where-Object { $_.Category -eq 'AIDev' })
+foreach ($t in $aiDevTargets) {
+    if ($t.Path -and (Test-Path -LiteralPath $t.Path)) {
+        $s = Get-DirSize $t.Path
         if ($s -ge 5MB) {
-            Log ("  [T17] {0,-8}  {1,-30}  {2}" -f (MB $s), $t.L, $t.P)
-            Add-Finding 'T17' 'AI框架缓存' '🟡' $t.P $s 'n/a' "需要用户确认是否在用：$($t.L)"
+            Log ("  [T17] {0,-8}  {1,-30}  {2}" -f (MB $s), $t.Label, $t.Path)
+            Add-Finding 'T17' 'AI框架缓存' '🟡' $t.Path $s 'n/a' $t.Note
         }
     }
 }
@@ -514,10 +493,7 @@ Log ""
 # ===== [T16] Shell 扩展审计 =====
 Enter-ScanSection 'T16'
 Log "=== [T16] Shell 扩展审计 ==="
-$bloatPatterns = @('360','2345','HaoZip','KuaiZip','FlashCenter',
-                   'SogouService','QQPCMgr','LDSMain','BaiduNetdisk',
-                   'MojingWallpaper','HaoZhuoDao','TodayHot','NewsPush',
-                   'Meitu','AlibabaProtect','KSafe','KXETray')
+$bloatPatterns = Get-WcoShellBloatPattern -Catalog $bcat
 $shellExts = @(Get-WcoShellExtension -BloatPattern $bloatPatterns)
 $fGood = @($shellExts | Where-Object { $_.Category -eq 'Microsoft' })
 $fThird = @($shellExts | Where-Object { $_.Category -eq 'ThirdParty' })
@@ -550,30 +526,18 @@ if ($wmi.Status -ne 'OK') {
     } else { Log ("  ✅ 未检测到第三方 WMI 永久事件订阅（系统自带 {0} 项已忽略）" -f @($wmi.Items).Count) }
 }
 
-# 2. 桌面与开始菜单 LNK 快捷方式参数审计（检测劫持推广参数）
-$shell = New-Object -ComObject WScript.Shell
-$lnkDirs = @(
-    [Environment]::GetFolderPath('Desktop'),
-    [Environment]::GetFolderPath('CommonDesktopDirectory'),
-    [Environment]::GetFolderPath('StartMenu'),
-    [Environment]::GetFolderPath('CommonStartMenu')
-)
-$hijackedLnks = 0
-foreach ($dir in $lnkDirs) {
-    if ($dir -and (Test-Path -LiteralPath $dir)) {
-        Get-ChildItem -LiteralPath $dir -Filter *.lnk -Recurse -EA SilentlyContinue | ForEach-Object {
-            try {
-                $sc = $shell.CreateShortcut($_.FullName)
-                if ($sc.Arguments -match 'http|www\.|\.com|\.cn|channel=|tn=|--flag') {
-                    Log ("  ⚠️  [快捷方式劫持] {0} -> 参数: {1}" -f $_.Name, $sc.Arguments)
-                    Add-Finding 'T19' 'LNK参数劫持' '🟡' $_.FullName 0 'n/a' "参数: $($sc.Arguments)"
-                    $hijackedLnks++
-                }
-            } catch { Write-Verbose "读不了快捷方式：$($_.Exception.Message)" }
+# 2. 桌面、开始菜单与任务栏固定快捷方式参数审计（与 T19/T23 共用 Get-WcoShortcutArgument）
+$lnkHits = @(Get-WcoShortcutArgument)
+if ($lnkHits.Count -eq 0) {
+    Log "  ✅ 未发现带可疑推广网址或启动参数的快捷方式"
+} else {
+    foreach ($lh in $lnkHits) {
+        Log ("  ⚠️  [快捷方式:{0}] {1} -> 参数: {2}" -f $lh.Flag, $lh.Path, $lh.Arguments)
+        if ($lh.Flag -eq '待核实') {
+            Add-Finding 'T19' 'LNK参数劫持' '🟡' $lh.Path 0 'n/a' "目标: $($lh.Target) | 参数: $($lh.Arguments)"
         }
     }
 }
-if ($hijackedLnks -eq 0) { Log "  ✅ 未发现带可疑推广网址或启动参数的快捷方式" }
 Log ""
 
 # ===== [T13] 内存基线 =====
@@ -699,7 +663,7 @@ Enter-ScanSection 'EXT'
 Log "=== [EXT] 扩展审计模板 ==="
 $extTemplates = @(
     @{ L='T23 浏览器劫持审计'; F='t23-audit-browser-hijack.ps1'; Args=@{} },
-    @{ L='T24 扩展自启动审计'; F='t24-audit-autostart-extended.ps1'; Args=@{} },
+    @{ L='T24 扩展自启动审计'; F='t24-audit-autostart-extended.ps1'; Args=@{ SkipWmi = $true } },
     @{ L='T25 已安装程序清单'; F='t25-inventory-programs.ps1'; Args=@{ NoSignature = $true } }
 )
 $extFound = 0
