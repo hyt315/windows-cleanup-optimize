@@ -336,14 +336,18 @@ rmdir "C:\Users\<user>\AppData\<Roaming|Local>\<AppFolder>"
    ```
 3. 然后重新走通用流程
 
-### 迁移后定期体检：失效链接
+### 迁移后定期体检：失效链接与云占位符区分
 
 目标盘换盘符、被拔掉或目标目录被删后，junction 会变成"指向不存在目标的链接"，应用会反复报错或重置。定期只读检查：
 ```powershell
-Get-ChildItem -LiteralPath $env:APPDATA, $env:LOCALAPPDATA -Force -EA SilentlyContinue |
-    Where-Object { $_.LinkType -eq 'Junction' -and $_.Target -and -not (Test-Path -LiteralPath @($_.Target)[0]) } |
-    Select-Object FullName, Target
+Get-ChildItem -LiteralPath $env:APPDATA, $env:LOCALAPPDATA, 'C:\Program Files', 'C:\Program Files (x86)' -Force -EA SilentlyContinue |
+    Where-Object { $_.LinkType -in @('Junction','SymbolicLink','SymbolicLinkDirectory') -and $_.Target -and -not (Test-Path -LiteralPath @($_.Target)[0]) } |
+    Select-Object FullName, LinkType, Target
 ```
+
+- **区分云文件占位符**：OneDrive / iCloud 的占位目录也有 `ReparsePoint` 属性，但其 `LinkType` 与 `Target` 均为空——**绝对不要当成断裂 Junction 删除**（`t06-test-reparsepoint.ps1` 已自动区分）。
+- **只删壳不递归**：确认是第三方"软件搬家"遗留的断裂联接点且目标不存在时，在 Windows PowerShell 5.1 下只用 `[IO.Directory]::Delete($path, $false)` 或 `cmd /c rmdir "<链接>"` 删除空壳，**严禁对重解析点执行 `Remove-Item -Recurse`**。
+- **迁回浏览器后的提权服务修复**：从第三方搬家目录迁回 Chrome 等浏览器到标准路径后，顺带核查对应系统服务（如 `GoogleChromeElevationService`）的 `ImagePath` 是否仍指向旧版本号目录并一并修正，否则系统日志会持续报 Event `7000`。
 
 ### 调试工具
 

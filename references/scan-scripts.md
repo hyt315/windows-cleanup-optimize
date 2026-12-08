@@ -37,6 +37,8 @@ v2.0 起，模板代码不再写在本文件里，而是放在 `scripts/template
 - 开头写明权限：以普通用户运行时，系统目录、服务、WMI、开机耗时这几项数据可能不全；WMI 查询失败会写"查询失败（需管理员）"，和"没有发现"区分开。
 - 开机耗时实测段：读取 Diagnostics-Performance 事件 100 的 BootTime，取最近 5 次平均。用户说"开机慢"时，用这个数做优化前后的对比。
 - v2.1：报告末尾附 t23（浏览器劫持）、t24（扩展自启）、t25（程序清单）的摘要；计划任务"最近运行"按时间倒序。
+- **T13 内存基线**：补充只读检测 `SysMain` 状态、`Memory Compression` 进程 / `Get-MMAgent` 与 `DisablePagingExecutive`，排查第三方“优化脚本”导致的内存压缩停摆。
+- **全量扫描 `[ENV]` 段（v2.2.2）**：补充只读检测被误禁的核心 PnP 系统设备、`Machine`/`User` `PATH` 失效与跨作用域重复项、常见目录下的断裂 `Junction`/`Symlink`（自动跳过空 `LinkType` 云占位符）。
 - 末尾自动反推用户画像（家庭 / 开发者 / AI 创作者 / 游戏玩家 / 笔记本）。
 - 耗时通常几分钟；用户目录很大（大量 node_modules、聊天记录）时可能更久。
 
@@ -94,14 +96,15 @@ v2.0 起，模板代码不再写在本文件里，而是放在 `scripts/template
 
 ### 6. ReparsePoint 预检（必须在删除前执行）
 
-对每个待清理目录，先检查是否为 junction/symlink（ReparsePoint）。如果是，**不能直接 SendToRecycleBin**——需要判断指向的目标是否仍在使用：
+对每个待清理目录，先检查是否为 junction/symlink/云占位符（ReparsePoint）。如果是，**不能直接 SendToRecycleBin**——v2.2.2 起脚本会通过 `LinkType` 与 `Target` 自动区分真实 `[JUNCTION]`/`[SYMBOLICLINK]`、`[BROKEN-LINK]` 与 `[REPARSE/CLOUD-PLACEHOLDER]`（OneDrive 等云占位目录 `LinkType` 为空，绝不按死链处理）：
 
 > 代码：[`scripts/templates/t06-test-reparsepoint.ps1`](../scripts/templates/t06-test-reparsepoint.ps1)（只读模板可直接运行；写操作模板默认演练，加 `-Apply` 才执行）
 
 处理规则：
-- **是 junction 且目标在 C 盘活跃路径** → 只删 junction 本身（用 `cmd /c rmdir "$Path"`，不带 `/s`），不删目标
-- **是 junction 且目标已不存在** → 直接 `cmd /c rmdir "$Path"` 删除空壳
-- **不是 junction** → 正常走模板 7（`Invoke-WcoRecycle`）
+- **是 junction 且目标在 C 盘活跃路径** → 只删 junction 本身（`[IO.Directory]::Delete($Path, $false)` 或 `cmd /c rmdir "$Path"`，不带 `/s`），不删目标；PS 5.1 下严禁 `Remove-Item -Recurse`
+- **是 junction 且目标已不存在（`[BROKEN-LINK]`）** → 只删空壳，不递归
+- **是云占位目录（`[REPARSE/CLOUD-PLACEHOLDER]`）** → 不删除，走云盘客户端设置处理
+- **不是 ReparsePoint** → 正常走模板 7（`Invoke-WcoRecycle`）
 
 实战案例：`D:\zcode\TRAE SOLO CN`（0 MB）疑似 junction 空壳，必须先确认属性再决定删除方式。
 
@@ -166,6 +169,8 @@ v2.1：按 `data/bloatware-catalog.json` 的进程 / 服务 / 计划任务标识
 > 代码：[`scripts/templates/t12-snapshot-services.ps1`](../scripts/templates/t12-snapshot-services.ps1)（只读模板可直接运行；写操作模板默认演练，加 `-Apply` 才执行）
 
 ### 13. 内存基线（优化前后对比，对应 `memory-optimization.md`）
+
+v2.2.2：同步检测 `SysMain` 状态、`Memory Compression`（`Get-MMAgent` / 进程）与 `DisablePagingExecutive`，识别被第三方脚本关掉内存压缩的配置异常。
 
 > 代码：[`scripts/templates/t13-baseline-memory.ps1`](../scripts/templates/t13-baseline-memory.ps1)（只读模板可直接运行；写操作模板默认演练，加 `-Apply` 才执行）
 
@@ -260,7 +265,7 @@ v2.1：直接运行即输出结果（旧版只定义函数不调用）。模板 
 
 > 代码：[`scripts/templates/t24-audit-autostart-extended.ps1`](../scripts/templates/t24-audit-autostart-extended.ps1)（只读模板可直接运行；写操作模板默认演练，加 `-Apply` 才执行）
 
-覆盖：所有登录启动位置（Run / RunOnce / RunOnceEx / WOW6432Node / Policies\Explorer\Run / 用户和公共"启动"文件夹）及其 `StartupApproved` 状态与幽灵记录；Winlogon 的 Shell / Userinit 与默认值对比；IFEO 的 Debugger 与 SilentProcessExit；AppInit_DLLs；exe/htm/bat/cmd 文件关联的打开命令；Active Setup；BootExecute；LSA 包；非默认打印监视器；Winsock 目录里的非微软提供程序；非微软计划任务（含"注册表里有、`Get-ScheduledTask` 看不到"的疑似隐藏任务、缺失目标文件的孤儿任务，以及与登录 Run 项重复自启的同一可执行文件）；WMI 事件订阅（过滤器、CommandLine / ActiveScript 消费者、绑定；查询失败与"没有"分开写）；非微软内核/筛选驱动（含签名）、目标程序/驱动文件已不存在的孤儿服务或驱动，以及近 7 天 SCM 开机/服务启动报错（Event ID `7000`/`7023`/`7026`）；Win11"重新启动应用"（RestartApps）；Edge 启动加速/后台运行策略；商店应用的 StartupTask（尽力而为）。
+覆盖：所有登录启动位置（Run / RunOnce / RunOnceEx / WOW6432Node / Policies\Explorer\Run / 用户和公共"启动"文件夹）及其 `StartupApproved` 状态与幽灵记录；Winlogon 的 Shell / Userinit 与默认值对比；IFEO 的 Debugger 与 SilentProcessExit；AppInit_DLLs；exe/htm/bat/cmd 文件关联的打开命令；Active Setup；BootExecute；LSA 包；非默认打印监视器；Winsock 目录里的非微软提供程序；非微软计划任务（含"注册表里有、`Get-ScheduledTask` 看不到"的疑似隐藏任务、缺失目标文件的孤儿任务，以及与登录 Run 项重复自启的同一可执行文件）；WMI 事件订阅（过滤器、CommandLine / ActiveScript 消费者、绑定；查询失败与"没有"分开写）；非微软内核/筛选驱动（含签名）、目标程序/驱动文件已不存在的孤儿服务或驱动，以及近 7 天 SCM 开机/服务启动报错（Event ID `7000`/`7023`/`7026`）；Win11"重新启动应用"（RestartApps）；Edge 启动加速/后台运行策略；商店应用的 StartupTask（尽力而为）；**第 17 节（v2.2.2）：声明 `AppListEntry="none"` 与 `windows.backgroundTasks`（`systemEvent`/`timer`）的隐藏 MSIX/商店唤醒组件及其 `BackgroundAccessApplications` 权限状态**。
 
 判读：这些位置里的项**只报告**。IFEO、Winlogon、LSA、驱动类发现属于 🔴 HIGH，交给用户和安全软件判断，本技能不自动修改。
 

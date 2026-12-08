@@ -18,7 +18,7 @@
 
 .NOTES
     作者：windows-cleanup-optimize 团队
-    版本：v2.2.1
+    版本：v2.2.2
     依赖：Windows 10/11 + PowerShell 5.1+ + 标准命令行工具（powercfg）
 #>
 
@@ -584,6 +584,17 @@ $totGB = [math]::Round($mem.TotalVisibleMemorySize / 1MB, 2)
 $freeGB = [math]::Round($mem.FreePhysicalMemory / 1MB, 2)
 $usedGB = $totGB - $freeGB
 Log ("  物理: 总 {0} GB / 已用 {1} GB / 可用 {2} GB ({3}%)" -f $totGB, $usedGB, $freeGB, ([math]::Round($usedGB/$totGB*100,1)))
+$sysMain = Get-Service -Name 'SysMain' -EA SilentlyContinue
+$mcProc = Get-Process -Name 'Memory Compression' -EA SilentlyContinue
+$dpeVal = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management' -EA SilentlyContinue).DisablePagingExecutive
+$mmComp = $null
+try { $mmComp = (Get-MMAgent -EA Stop).MemoryCompression } catch { $mmComp = $null }
+$mcText = if ($null -ne $mmComp) { "MMAgent=$mmComp" } elseif ($mcProc) { 'Running' } else { '未运行' }
+Log ("  SysMain: {0} ({1}) | 内存压缩: {2} | DisablePagingExecutive: {3}" -f $(if ($sysMain) { $sysMain.Status } else { '未知' }), $(if ($sysMain) { $sysMain.StartType } else { 'n/a' }), $mcText, $(if ($null -ne $dpeVal) { $dpeVal } else { 'n/a' }))
+if (($sysMain -and $sysMain.StartType -eq 'Disabled') -or ($dpeVal -eq 1) -or ($mmComp -eq $false)) {
+    Log "  ⚠️  检测到 SysMain 禁用 / DisablePagingExecutive=1 / 内存压缩未启用（常见伪优化反噬，重启初始化前热启 SysMain 可能报 7023）"
+    Add-Finding 'T13' '内存压缩/SysMain异常' '🟠' 'HKLM:\...\Memory Management' 0 'n/a' 'SysMain 禁用或 DisablePagingExecutive=1 导致内存压缩停摆'
+}
 Log "  --- Top 15 进程 ---"
 Get-Process | Sort-Object WorkingSet -Descending | Select-Object -First 15 |
     ForEach-Object { Log ("    {0,-8}  {1}" -f (MB $_.WorkingSet), $_.Name) }
@@ -605,6 +616,81 @@ if ($compactQuery) {
     Log "  $cState"
 } else {
     Log "  CompactOS: 未能获取状态"
+}
+Log ""
+
+# ===== [ENV] 系统环境与结构健康自检 =====
+Enter-ScanSection 'ENV'
+Log "=== [ENV] 系统环境与结构健康自检（PnP / PATH / 死联接点）==="
+try {
+    $disabledCorePnp = @(Get-PnpDevice -Status Error -EA SilentlyContinue | Where-Object {
+        $_.Problem -eq 'CM_PROB_DISABLED' -and $_.InstanceId -match '^(ACPI\\PNP0100|ROOT\\COMPOSITEBUS|ROOT\\UMBUS)\\'
+    })
+    if ($disabledCorePnp.Count -gt 0) {
+        foreach ($pd in $disabledCorePnp) {
+            Log ("  ⚠️  [系统设备被禁用] {0} ({1})" -f $pd.FriendlyName, $pd.InstanceId)
+            Add-Finding 'ENV' '禁用核心PnP设备' '🟠' $pd.InstanceId 0 'n/a' "核心系统设备处于禁用状态: $($pd.FriendlyName)"
+        }
+    } else {
+        Log "  ✅ 核心系统 PnP 设备（计时器/总线枚举器）状态正常"
+    }
+} catch {
+    Log "  [PnP] 跳过查询：$($_.Exception.Message)"
+}
+
+$deadPathTotal = 0; $dupPathTotal = 0
+$machSeen = @{}
+foreach ($scope in @('Machine', 'User')) {
+    $rawPath = [Environment]::GetEnvironmentVariable('Path', $scope)
+    if (-not $rawPath) { continue }
+    $entries = @($rawPath -split ';' | Where-Object { $_ -ne '' })
+    $seen = @{}; $miss = 0; $dups = 0
+    foreach ($e in $entries) {
+        $norm = $e.Trim().TrimEnd('\').ToLowerInvariant()
+        if ($seen.ContainsKey($norm) -or ($scope -eq 'User' -and $machSeen.ContainsKey($norm))) {
+            $dups++
+        } else {
+            $seen[$norm] = $true
+            if ($scope -eq 'Machine') { $machSeen[$norm] = $true }
+            $exp = [Environment]::ExpandEnvironmentVariables($e.Trim())
+            if (-not (Test-Path -LiteralPath $exp)) { $miss++ }
+        }
+    }
+    $deadPathTotal += $miss; $dupPathTotal += $dups
+    if ($miss -gt 0 -or $dups -gt 0) {
+        Log ("  🟡 [PATH-$scope] 总计 $($entries.Count) 条：失效 $miss 条，重复 $dups 条" )
+    }
+}
+if ($deadPathTotal -gt 0 -or $dupPathTotal -gt 0) {
+    Add-Finding 'ENV' 'PATH失效或重复' '🟢' 'Machine/User PATH' 0 'n/a' "共发现失效 $deadPathTotal 条、重复 $dupPathTotal 条（可清洗）"
+} else {
+    Log "  ✅ Machine/User PATH 无失效或跨作用域重复项"
+}
+
+$deadLinks = New-Object System.Collections.Generic.List[string]
+$linkRoots = @("C:\Program Files", "C:\Program Files (x86)", $env:USERPROFILE, $env:LOCALAPPDATA, $env:APPDATA) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }
+foreach ($lr in $linkRoots) {
+    $scanItems = @(Get-ChildItem -LiteralPath $lr -Force -EA SilentlyContinue | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint })
+    if ($lr -like '*Program Files*') {
+        Get-ChildItem -LiteralPath $lr -Directory -Force -EA SilentlyContinue | Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } | ForEach-Object {
+            $scanItems += @(Get-ChildItem -LiteralPath $_.FullName -Force -EA SilentlyContinue | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint })
+        }
+    }
+    foreach ($li in $scanItems) {
+        if ($li.LinkType -notin @('Junction', 'SymbolicLink', 'SymbolicLinkDirectory')) { continue }
+        $tgts = @($li.Target | Where-Object { $_ })
+        if ($tgts.Count -gt 0 -and -not (Test-Path -LiteralPath ([string]$tgts[0]))) {
+            [void]$deadLinks.Add("$($li.FullName) -> $($tgts[0])")
+        }
+    }
+}
+if ($deadLinks.Count -gt 0) {
+    foreach ($dlItem in ($deadLinks | Select-Object -First 15)) {
+        Log ("  🟡 [断裂联接点] {0}" -f $dlItem)
+        Add-Finding 'ENV' '断裂联接点' '🟡' ($dlItem -split ' -> ')[0] 0 'n/a' "目标已不存在（只删壳不递归）：$dlItem"
+    }
+} else {
+    Log "  ✅ 常见程序与用户目录未见断裂 Junction/Symlink"
 }
 Log ""
 

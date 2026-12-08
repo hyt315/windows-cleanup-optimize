@@ -330,11 +330,19 @@ Get-Process | Sort-Object WorkingSet -Descending |
 按顺序检查：
 
 - [ ] 减少开机自启进程（见 `startup-audit.md`）
+- [ ] 核查是否被第三方脚本误禁 `SysMain` 或设置了 `DisablePagingExecutive=1`（见下节说明，16 GB 机器尤为关键）
 - [ ] 关闭浏览器不活跃标签页 / 启用 Memory Saver
 - [ ] 检查是否有内存泄漏进程（4 节脚本）
 - [ ] 确认页面文件已启用且不是 0
 - [ ] 物理内存 < 8 GB → 考虑升级硬件
 - [ ] 监控一段时间（1 周）确认效果
+
+### 排查：SysMain 被禁用 / `DisablePagingExecutive=1` 导致内存压缩停摆（v2.2.2）
+
+部分“极限优化脚本”会同时禁用 `SysMain` 并把 `HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\DisablePagingExecutive` 设为 `1`。在 16 GB 及以下现代 SSD 电脑上，这会导致 `Memory Compression`（内存压缩）完全停摆、内核池不可换页，内存吃紧时直接触发丢缓存与硬缺页卡顿。
+
+- **只读排查**：运行 `t13-baseline-memory.ps1`（或 `full_scan.ps1` `[T13]` 段），核对 `SysMain`、`Get-MMAgent` 的 `MemoryCompression` 与 `DisablePagingExecutive`。
+- **恢复与重启边界**：需将 `SysMain` 恢复为 `Automatic` 并把 `DisablePagingExecutive` 改回 `0`。若当前会话内原本就带着 `DisablePagingExecutive=1` 启动，当场热启动 `SysMain` 或调用 `Enable-MMAgent -MemoryCompression` 可能报错（SCM Event `7023` 参数错误 / `The restart operation failed`）；这是内核尚未初始化压缩存储所致，**重启一次即可正常激活**（可用 `Get-Process 'Memory Compression'` 复验）。
 
 **不要做**：
 - ❌ 装"内存清理工具"

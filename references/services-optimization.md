@@ -193,6 +193,8 @@ Get-PhysicalDisk | Select-Object FriendlyName, MediaType
 
 如果磁盘是 SSD + 内存 8 GB 以上：**保留 SysMain**。
 
+> **补充排查（v2.2.2）**：禁用 `SysMain` 在 Win10/11 上还会连带关闭 `Memory Compression`（内存压缩）。若此前第三方脚本同时设置了 `DisablePagingExecutive=1`，将 `SysMain` 恢复为自动并改回 `DisablePagingExecutive=0` 后，当前会话内热启动 `SysMain` 可能触发 SCM `7023`（参数错误），属内核需冷初始化压缩存储的正常现象，重启一次后再验证 `SysMain` 与 `Memory Compression` 进程是否上线即可。
+
 ---
 
 ## 十、Defender / 安全

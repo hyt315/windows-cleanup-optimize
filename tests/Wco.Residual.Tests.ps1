@@ -131,3 +131,69 @@ Describe 'Get-WcoStartupApprovedGhost 与 v2.2 特征库' {
         $ids | Should -Contain 'inca-gameguard'
     }
 }
+
+Describe 'v2.2.2 隐藏 MSIX 唤醒组件与 ReparsePoint 分类' {
+    It 'Get-WcoHiddenMsixWakeup 准确检出 AppListEntry=none + systemEvent/timer + runFullTrust 隐藏组件' {
+        $hiddenManifest = @'
+<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10" xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities">
+  <Identity Name="Vendor.NotifyHelper" Publisher="CN=Test" Version="1.0.0.0" />
+  <Properties><DisplayName>隐藏播放唤醒组件</DisplayName></Properties>
+  <Capabilities><rescap:Capability Name="runFullTrust" /></Capabilities>
+  <Applications>
+    <Application Id="App" Executable="Notify.exe">
+      <uap:VisualElements DisplayName="隐藏播放唤醒组件" Description="test" Square150x150Logo="a.png" Square44x44Logo="a.png" BackgroundColor="transparent" AppListEntry="none" />
+      <Extensions>
+        <Extension Category="windows.backgroundTasks" EntryPoint="Vendor.WakeUpTask">
+          <BackgroundTasks><Task Type="systemEvent" /></BackgroundTasks>
+        </Extension>
+        <Extension Category="windows.backgroundTasks" EntryPoint="Vendor.WakeUpRetryTask">
+          <BackgroundTasks><Task Type="timer" /></BackgroundTasks>
+        </Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+</Package>
+'@
+        $hit = Get-WcoHiddenMsixWakeup -ManifestXml $hiddenManifest -PackageName 'Vendor.NotifyHelper'
+        $hit | Should -Not -BeNullOrEmpty
+        $hit.DisplayName | Should -Be '隐藏播放唤醒组件'
+        $hit.EntryPoints | Should -Contain 'Vendor.WakeUpTask'
+        $hit.EntryPoints | Should -Contain 'Vendor.WakeUpRetryTask'
+        $hit.Executables | Should -Contain 'Notify.exe'
+    }
+
+    It 'Get-WcoHiddenMsixWakeup 忽略常规可见应用或仅推送通知的无系统唤醒包' {
+        $visibleManifest = '<Package><Properties><DisplayName>NormalApp</DisplayName></Properties><Capabilities><Capability Name="runFullTrust"/></Capabilities><Applications><Application Id="A" Executable="A.exe"><VisualElements AppListEntry="default"/><Extensions><Extension Category="windows.backgroundTasks" EntryPoint="X"><BackgroundTasks><Task Type="timer"/></BackgroundTasks></Extension></Extensions></Application></Applications></Package>'
+        Get-WcoHiddenMsixWakeup -ManifestXml $visibleManifest -PackageName 'NormalApp' | Should -BeNullOrEmpty
+
+        $pushOnlyManifest = '<Package><Properties><DisplayName>PushOnly</DisplayName></Properties><Capabilities><Capability Name="runFullTrust"/></Capabilities><Applications><Application Id="A" Executable="A.exe"><VisualElements AppListEntry="none"/><Extensions><Extension Category="windows.backgroundTasks" EntryPoint="X"><BackgroundTasks><Task Type="pushNotification"/></BackgroundTasks></Extension></Extensions></Application></Applications></Package>'
+        Get-WcoHiddenMsixWakeup -ManifestXml $pushOnlyManifest -PackageName 'PushOnly' | Should -BeNullOrEmpty
+    }
+
+    It 't06 Test-ReparsePoint 区分空 LinkType 云占位符与真实 Junction，且不报错' {
+        . (Join-Path $script:repo 'scripts/templates/t06-test-reparsepoint.ps1')
+        $tmpDir = Join-Path ([IO.Path]::GetTempPath()) ("wco_rp_" + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $tmpDir | Out-Null
+        try {
+            Test-ReparsePoint $tmpDir | Should -BeFalse
+            Mock Get-Item {
+                [pscustomobject]@{
+                    FullName   = $tmpDir
+                    Attributes = ([IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReparsePoint)
+                    LinkType   = ''
+                    Target     = $null
+                }
+            }
+            Test-ReparsePoint $tmpDir | Should -BeTrue
+        } finally {
+            Remove-Item -LiteralPath $tmpDir -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 't24 模板包含第 17 节隐藏 MSIX 唤醒组件审计' {
+        $t24 = Get-Content -LiteralPath (Join-Path $script:repo 'scripts/templates/t24-audit-autostart-extended.ps1') -Raw -Encoding UTF8
+        $t24 | Should -Match 'Get-WcoHiddenMsixWakeup'
+        $t24 | Should -Match 'BackgroundAccessApplications'
+    }
+}

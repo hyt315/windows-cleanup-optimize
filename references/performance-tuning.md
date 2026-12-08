@@ -381,6 +381,12 @@ Add-MpPreference -ExclusionPath "$env:LOCALAPPDATA\JetBrains"
 
 **正确做法**：开发目录放到 Dev Drive，让 Defender 用性能模式（见第七节）；排除列表是 🟠 HIGH 的最后手段。
 
+### ⚠️ 诊断原则：防单帧假阳性与第三方“伪优化”反噬（v2.2.2）
+
+- **GPU 频率与功耗连续采样**：用 `nvidia-smi` 检查空载功耗/P-State 时须连续多秒采样（如 `-l 1` 或循环 5 次），避免将瞬时 UI 唤醒误判为“P0 满频死锁”。
+- **Event 37 固件限频先对齐开机时间轴**：`System` 日志中 `Kernel-Processor-Power` Event `37` 若每次仅固定出现在冷开机后 1 分钟内、日常运行零新增，属 BIOS/EC 启动交接而非运行期散热降频；同时在近 30 天无 `Display`/`nvlddmkm` TDR 报错时不盲目缩短 `TdrDelay`。
+- **核心 PnP 系统设备与出厂驱动边界**：审计 `Get-PnpDevice -Status Error` 中是否被第三方脚本误禁 `ACPI\PNP0100*`（系统计时器）、`ROOT\COMPOSITEBUS\*`、`ROOT\UMBUS\*`（可纳入排查）；同时对创建时间早于装机日期且签名有效的 OEM 驱动保持谨慎，核实所属套件前勿盲删。
+
 ### ❌ 误区 4："xx 优化大师 / xx 清理王能提速"
 
 **真相**：绝大多数"优化大师"做的是：

@@ -42,7 +42,7 @@ Windows 真实的自启动点有 20 多个（完整清单与按 Autoruns 类别�
 | 模板 | 看什么 |
 |------|-------|
 | `scripts/templates/t10-audit-startup.ps1`（T10） | Run / RunOnce / WOW6432Node、启动文件夹，**连同 StartupApproved 启用状态和禁用时间**；计划任务（`TaskPath\TaskName`、首个动作、触发器类型、按最近运行时间排序） |
-| `scripts/templates/t24-audit-autostart-extended.ps1`（T24） | RunOnceEx、Policies\Explorer\Run、Winlogon、IFEO Debugger、SilentProcessExit、AppInit、exefile 等打开命令、Active Setup、BootExecute、LSA、打印监视器、Winsock、隐藏计划任务、WMI 四类订阅、非微软驱动、`RestartApps`、Edge 启动相关策略、商店应用 StartupTask（尽力而为） |
+| `scripts/templates/t24-audit-autostart-extended.ps1`（T24） | RunOnceEx、Policies\Explorer\Run、Winlogon、IFEO Debugger、SilentProcessExit、AppInit、exefile 等打开命令、Active Setup、BootExecute、LSA、打印监视器、Winsock、隐藏计划任务、WMI 四类订阅、非微软驱动、`RestartApps`、Edge 启动相关策略、商店应用 StartupTask、**隐藏 MSIX 唤醒组件（第 17 节）** |
 | `scripts/templates/t23-audit-browser-hijack.ps1`（T23） | 浏览器策略（主页、启动页、搜索、强制扩展）、Native Messaging、代理/PAC、hosts、DNS、近期新增的根证书 |
 | `scripts/templates/t19-audit-wmi-lnk-hijack.ps1`（T19） | 快捷方式参数劫持、WMI 消费者 |
 | `scripts/templates/t11-detect-bloatware-process.ps1` / `t25-inventory-programs.ps1`（T11/T25） | 对照 `data/bloatware-catalog.json` 识别流氓软件 |
@@ -81,6 +81,7 @@ foreach ($p in $pairs) {
 |------|------|------|
 | 开机后上次开着的应用（含 Edge）自己打开 | 设置 › 账户 › 登录选项 →"自动保存我的可重启应用，并在我重新登录时重启它们" | 关闭该开关（微软 Edge 支持页列出的方法：[Stop Microsoft Edge from starting automatically](https://support.microsoft.com/en-us/edge/stop-microsoft-edge-from-starting-automatically)） |
 | 设置里能看到但 Run 键里没有 | 商店/MSIX 应用的 StartupTask（清单里的 `uap5:StartupTask`，微软文档有说明；哪些应用在用以实机为准） | 设置 › 应用 › 启动 关闭，或应用内设置 |
+| 关了自启和 Win32 服务后仍开机/定时拉起后台 | 桌面软件附带的隐藏 MSIX/商店唤醒组件（`AppListEntry="none"` + `windows.backgroundTasks` + `runFullTrust`，T24 第 17 节检出） | 核实无主程序播放/核心依赖后经用户同意卸载；并在 `HKCU\...\BackgroundAccessApplications\<PackageFamilyName>` 锁定 `Disabled=1`、`DisabledByUser=1` 防主程序静默重装后复活 |
 | OneDrive 开机启动 | HKCU Run 值 `OneDrive`（存疑，未取官方页） | OneDrive 设置 → 取消"登录 Windows 时自动启动" |
 | 小组件进程常驻 | 任务栏小组件（机制 存疑） | 设置 › 个性化 › 任务栏 → 关闭"小组件" |
 | Edge 后台常驻 / 开机弹窗 | Edge 启动提升、后台模式、`LaunchEdgeOnWindowsStartupEnabled` | 下一节 |

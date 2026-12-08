@@ -5,6 +5,35 @@
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/) 规范。
 
+## [2.2.2] - 2026-12-08
+
+小版本架构微调与实战排障经验沉淀：补齐隐藏 MSIX 后台唤醒组件审计、内存压缩/SysMain 停摆诊断、`ReparsePoint` 精细分类及全量扫描系统环境自检（核心 PnP 设备、`PATH` 健康度、断裂联接点），并将多点采样验证、第三方“软件搬家/优化脚本”暗伤排查与 Electron 缓存边界等通用经验系统写入参考手册与避坑库（90 条）。
+
+### 新增与增强
+- **隐藏 MSIX/商店唤醒组件审计（`Wco.Common.psm1`、`t24-audit-autostart-extended.ps1` 第 17 节）**：
+  - 公共模块新增并导出只读 XML 解析函数 `Get-WcoHiddenMsixWakeup`，识别声明 `AppListEntry="none"`（开始菜单隐藏）且携带 `windows.backgroundTasks`（`systemEvent`/`timer`）与 `runFullTrust`/`FullTrustProcess` 的第三方商店配套包（可绕过软件内自启开关及已禁用的 Win32 服务定时拉起后台进程）；
+  - `t24` 第 17 节自动枚举非微软/非框架包并结合 `HKCU\...\BackgroundAccessApplications\<PackageFamilyName>` 报告后台权限状态（未锁为从不时标「关注」）。
+- **内存压缩与内核换页配置检查（`t13-baseline-memory.ps1`、`full_scan.ps1` `[T13]`）**：
+  - 只读读取 `SysMain` 服务状态、`Memory Compression` 进程 / `Get-MMAgent` 及 `DisablePagingExecutive`，主动标出被第三方优化脚本误关内存压缩的配置异常，并提示重启初始化 7023 边界。
+- **全量扫描 `[ENV]` 系统环境健康自检（`full_scan.ps1`）**：
+  - 新增只读 `[ENV]` 分段，快速检查被误禁的核心 PnP 系统设备（`ACPI\PNP0100*`、`ROOT\COMPOSITEBUS\*`、`ROOT\UMBUS\*`）、`Machine`/`User` `PATH` 失效路径与跨作用域重复项，以及常见程序与用户目录下的断裂 `Junction`/`Symlink`（自动忽略空 `LinkType` 云占位目录）。
+
+### 修复
+- **`t06-test-reparsepoint.ps1` 分类与注释修正**：使用 `-LiteralPath` 并基于 `LinkType` 与 `Target` 区分 `[JUNCTION]`/`[SYMBOLICLINK]`、`[BROKEN-LINK]` 与 `[REPARSE/CLOUD-PLACEHOLDER]`（OneDrive/iCloud 云占位目录 `LinkType` 与 `Target` 均为空，防止误判为死链），修正旧版误称 PS 5.1 取不到 `.Target` 的过时注释，并提醒 PS 5.1 下清理死链壳严禁 `Remove-Item -Recurse`。
+
+### 文档与经验沉淀
+- `references/pitfalls.md` 连续增补第 **85–90** 条（共 90 条）：隐藏 MSIX 唤醒包与 `BackgroundAccessApplications` 锁定、`SysMain`+`DisablePagingExecutive=1` 导致内存压缩停摆及热启 7023 现象、核心 PnP 设备误禁与 OEM 出厂驱动边界、云占位符与搬家死链/服务版本路径错配、Electron 孤儿更新包与纯缓存边界（含乱码父目录下现役数据防误删）、GPU/Event 37/`TdrDelay` 连续采样与时间轴防误诊原则；
+- `references/startup-mechanisms.md`、`startup-audit.md`、`memory-optimization.md`、`services-optimization.md`、`performance-tuning.md`、`mklink-migration.md`、`chat-apps-migration.md`、`scan-scripts.md` 同步融入上述通用方法；
+- `README.md`、`README.en.md`、`manifest.json` 同步升级至 `v2.2.2`，修正 Release 徽章目标链接指向 GitHub Releases 页。
+
+### 测试与验证
+- `tests/Wco.Residual.Tests.ps1` 新增 4 项跨平台单元测试，覆盖 `Get-WcoHiddenMsixWakeup`（隐藏唤醒清单识别 vs 普通可见/纯推送包过滤）、`t06` 空 `LinkType` 云占位符分类及 `t24` 第 17 节静态回归；
+- 本机验证完成：`python scripts/selftest.py`、`Invoke-Pester ./tests`、`python tests/negative_controls.py`、`PSScriptAnalyzer` 静态检查、Windows PowerShell 5.1 / PowerShell 7 语法解析及 `full_scan.ps1 -Quick` 只读扫描证明。
+
+### 已决与边界
+- **维持整体六阶段 + 公共模块 + 25 模板架构不变**：核心骨架边界清晰，仅在 `t24` 增补第 17 节并在 `full_scan.ps1` 新增轻量 `[ENV]` 段，不打破已有接口与向后兼容；
+- **只读扫描绝不自动修复系统设备/PATH/MSIX 包**：所有修复继续交由用户确认并遵循最小干预原则。
+
 ## [2.2.1] - 2026-11-23
 
 这一版重点把「不误删、不误判、改错了能撤回」从文档承诺变成有测试证明的行为，并补强网络代理二进制状态、多网卡假网关与启动报错排查能力。依据：对 v2.2.0 做负对照（逐条关掉安全检查，看测试能不能抓住），31 处检查里 18 处关掉后测试照样全绿；读代码发现的误判与重复实现；Windows（PowerShell 5.1 + 7）测试运行反馈与通用疑难场景；联网核实的时效事实（访问于 2026-11-23）。

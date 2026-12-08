@@ -1945,6 +1945,43 @@ function Get-WcoBloatwareCatalog {
     return ($json | ConvertFrom-Json)
 }
 
+function Get-WcoHiddenMsixWakeup {
+    <#
+    .SYNOPSIS
+        只读解析 AppxManifest.xml 内容，检出声明 AppListEntry="none" 且携带 systemEvent/timer 后台唤醒任务与 FullTrust 权限的隐藏配套包。
+    #>
+    param(
+        [Parameter(Mandatory)][string]$ManifestXml,
+        [string]$PackageName = ''
+    )
+    if ([string]::IsNullOrWhiteSpace($ManifestXml)) { return $null }
+    if ($ManifestXml -notmatch '(?i)AppListEntry\s*=\s*["'']none["'']') { return $null }
+    if ($ManifestXml -notmatch '(?i)windows\.backgroundTasks') { return $null }
+    if ($ManifestXml -notmatch '(?i)(runFullTrust|windows\.fullTrustProcess)') { return $null }
+    $xml = $null
+    try { $xml = [xml]$ManifestXml } catch { return $null }
+    $hasWakeTrigger = $false
+    $entryPoints = New-Object System.Collections.Generic.List[string]
+    foreach ($ext in @($xml.SelectNodes("//*[local-name()='Extension' and translate(@Category,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz')='windows.backgroundtasks']"))) {
+        $tasks = @($ext.SelectNodes(".//*[local-name()='Task']") | ForEach-Object { ([string]$_.GetAttribute('Type')).ToLowerInvariant() })
+        if ($tasks -contains 'systemevent' -or $tasks -contains 'timer') {
+            $hasWakeTrigger = $true
+            $ep = [string]$ext.GetAttribute('EntryPoint')
+            if ($ep -and -not $entryPoints.Contains($ep)) { [void]$entryPoints.Add($ep) }
+        }
+    }
+    if (-not $hasWakeTrigger) { return $null }
+    $dispNode = $xml.SelectSingleNode("//*[local-name()='Properties']/*[local-name()='DisplayName']")
+    $displayName = if ($dispNode -and $dispNode.InnerText) { $dispNode.InnerText.Trim() } else { $PackageName }
+    $exeList = @($xml.SelectNodes("//*[local-name()='Application']") | ForEach-Object { [string]$_.GetAttribute('Executable') } | Where-Object { $_ } | Select-Object -Unique)
+    return [pscustomobject]@{
+        PackageName = $PackageName
+        DisplayName = $displayName
+        Executables = $exeList
+        EntryPoints = @($entryPoints)
+    }
+}
+
 Export-ModuleMember -Function Get-WcoProp, Test-WcoAdmin, Start-WcoSession, Get-WcoSession, Import-WcoSession, Add-WcoChange, Export-WcoUndo,
     Measure-WcoDirectory, Get-WcoRecycleBinPolicy, Get-WcoItemSizeMB, Invoke-WcoRecycle,
     Set-WcoServiceStartType, Remove-WcoService, Set-WcoRegistryValue, Remove-WcoRegistryKey, Test-WcoProtectedRegistryKey,
@@ -1953,4 +1990,5 @@ Export-ModuleMember -Function Get-WcoProp, Test-WcoAdmin, Start-WcoSession, Get-
     Get-WcoInstalledProgram, Invoke-WcoUninstall, Remove-WcoAppxPackage, Find-WcoLeftover, Get-WcoNameMatch,
     Test-WcoPathUnder, Get-WcoInstalledIndex, Get-WcoResidualStatus,
     Get-WcoFileSigner, Get-WcoWmiSubscription, Get-WcoShortcutArgument, Get-WcoShellExtension, Get-WcoBloatwareCatalog,
-    Resolve-WcoExecutablePath, Get-WcoListProp, Test-WcoIdMatch, Get-WcoReparseAncestor, Get-WcoCatalogHit
+    Resolve-WcoExecutablePath, Get-WcoListProp, Test-WcoIdMatch, Get-WcoReparseAncestor, Get-WcoCatalogHit,
+    Get-WcoHiddenMsixWakeup

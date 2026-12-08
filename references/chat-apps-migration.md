@@ -134,6 +134,8 @@
 ### 缓存清理
 
 - 优先用 QQ 自带的存储管理清理缓存；确定不再需要的旧 `Tencent Files\<QQ号>` 目录（已迁移并验证后），先重命名观察，再用模板 7 移入回收站。
+- **安装目录孤儿更新包排查**：若安装目录下 `versions\` 滞留大体积 `.zip` 更新包，先读取 `versions\config.json` 核对 `curVersion` 与 `readyInstaller` 均未引用该版本后再用模板 7 移入回收站（勿删正在使用的版本目录）。
+- **纯渲染缓存 vs 登录与聊天数据边界**：手动瘦身 `%APPDATA%\QQ\Partitions\*` 或 `%APPDATA%\QQEX` 时，仅清理 `Cache`、`Code Cache`、`GPUCache`、`Dawn*Cache`、`v8-compile-cache`、`wasm`、`Service Worker\CacheStorage` 等可再生缓存，**严禁删除 `Local Storage`、`IndexedDB`、`Network` 与现役 `Tencent Files` 目录**。
 
 ---
 
@@ -159,6 +161,7 @@
 | "改了还占 C 盘" | 应用内迁移只搬数据目录，**配置/登录缓存（如 `%APPDATA%\Tencent\xwechat`）还在 C盘**，需单独清理（见各节） |
 | 与 OneDrive 冲突 | 不要用 mklink 把网盘已知文件夹指向外部盘；微信 4.x 遇 OneDrive 同步会回退到 Profile 根目录 |
 | 微信 4.x 目录落在非文档位置 | 迁移前先用只读统计探测 `$env:USERPROFILE\xwechat_files` 与 `Documents\xwechat_files` 两处 |
+| 历史迁徙导致父目录名乱码 | 若目标内含近期写入时间与 `Tencent Files` / `nt_qq` / `wxid_*` 等现役结构，**一律视为现役数据禁止删除** |
 
 ---
 

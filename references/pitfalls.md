@@ -10,7 +10,7 @@
 4. [自启动](#四自启动)（42–50）
 5. [卸载与流氓软件](#五卸载与流氓软件)（51–56）
 6. [迁移](#六迁移)（57–65）
-7. [性能与内存误区](#七性能与内存误区)（66–84）
+7. [性能与内存误区](#七性能与内存误区)（66–90）
 
 ---
 
@@ -217,3 +217,15 @@
 83. **关掉代理或次日开机后浏览器仍断网，但 `ProxyEnable` 已经是 `0`：`Connections` 二进制单连接标志位（`byte[8]`）或 PPPoE 拨号项代理未复位。** 现代代理与网络加速插件常通过 `RasEnumEntriesW` 配合 `InternetSetOptionW(75)` 把代理标志写入 `HKCU\...\Internet Settings\Connections` 下的 `DefaultConnectionSettings`、`SavedLegacySettings` 及各宽带/PPPoE 拨号项，或因直接关机未触发清理；此时仅将 `ProxyEnable` 设为 `0` 无效，浏览器仍会读取 `Connections` 的 `byte[8]`（`0x02`/`0x04`/`0x08`）或失效 PAC URL，甚至直到重新打开代理客户端初始化直连模式时才恢复。排查时应核查 `Connections` 各二进制项标志位、清理编码损坏的连接项名，并调用 `InternetSetOptionW(75)` 对每个连接复位直连（详见 `performance-tuning.md` §4.4）。
 
 84. **有线网卡接桥接光猫（需 PPPoE 拨号）却自动获取了 DHCP 默认网关，或遗留虚拟化 TCP 静态排除端口，导致系统设置主页转圈卡顿与本地端口绑定失败。** 当主机主要通过无线网卡联网、有线网口接入桥接光猫或内部交换机时，有线口通过 DHCP 获取的不可路由假网关（如 `192.168.1.1`）与较低跃点数会抢占默认路由，表现为打开 Windows 设置主页、拨号刷新或云连接长时间转圈超时；此外，卸载虚拟机或大数据/容器组件后常遗留绑定在物理网卡上的 `vmware_bridge` 协议、`hosts` 废旧条目以及带 `*` 标记的 `netsh` 管理员静态 TCP 排除端口段。需核查多默认网关与 `excludedportrange`，经用户确认并备份配置后清理假网关、无用虚拟网卡绑定及静态排除端口。
+
+85. **关掉软件开机自启与传统服务后仍开机偷跑：隐藏 MSIX/商店唤醒配套包（`AppListEntry="none"` + `windows.backgroundTasks`）。** 部分桌面客户端在安装目录附带 `.msix` 静默注册一个在开始菜单隐藏的商店通知/极速组件，利用 `systemEvent` 与 `timer` 后台任务定时拉起服务进程。治理时切勿盲删，须先核对 `AppxManifest.xml` 确认无播放器/编解码依赖且用户同意后卸载（或仅将其后台权限设为「从不」）；若主程序会在后续启动或升级时静默重装该 `.msix`，可同时写入 `HKCU\...\BackgroundAccessApplications\<PackageFamilyName>` 的 `Disabled=1` / `DisabledByUser=1` 预先锁死后台唤醒，同时保留桌面客户端本体正常使用。
+
+86. **禁用 `SysMain` 叠加 `DisablePagingExecutive=1` 会令 16 GB 主流电脑内存压缩完全停摆，且恢复后热启可能报 7023。** 常见“优化脚本”为追求精简同时停用 `SysMain` 并强制 `DisablePagingExecutive=1`，导致 `Memory Compression` 消失、重负载时直接退化为丢缓存与硬盘硬换页；恢复 `SysMain` 为自动并将 `DisablePagingExecutive` 改回 `0` 后，当前会话热启动 `SysMain` 或调用 `Enable-MMAgent -MemoryCompression` 可能因内核启动时未初始化压缩存储而报 `7023`（参数错误 / `The restart operation failed`），属于正常现象——重启一次即自动上线，切勿误判修复失败或回退。
+
+87. **第三方“低延迟优化脚本”误禁核心 PnP 系统设备与盲删 OEM 出厂驱动。** 审计时需用 `Get-PnpDevice` 核查 `ACPI\PNP0100*`（系统计时器）、`ROOT\COMPOSITEBUS\*`（复合总线枚举器）、`ROOT\UMBUS\*`（UMBus 枚举器）是否处于 `CM_PROB_DISABLED`；同时勿因某些端口/传感驱动（如带历史 CVE 记录的通用硬件访问驱动）名字陌生就盲删，若文件签名有效且创建时间早于装机时间，往往属厂商出厂软件依赖，应先核实对应套件后再由用户决定。
+
+88. **区分 `ReparsePoint` 类型：勿把 `LinkType` 为空的云占位目录当断裂 Junction；同步修复第三方“软件搬家”遗留的服务路径错配。** OneDrive / iCloud 云文件占位目录同样带 `ReparsePoint` 属性，但其 `LinkType` 与 `Target` 为空，不能按死链清理；真正的第三方“软件搬家”死链须先核实指向目标不存在，且在 Windows PowerShell 5.1 下清理死链壳必须用 `[IO.Directory]::Delete($path, $false)` 或 `cmd /c rmdir`（严禁 `Remove-Item -Recurse`）。此外，浏览器等搬家目录迁回标准路径后，需检查关联提升服务（如 `GoogleChromeElevationService`）的 `ImagePath` 是否仍指向已删旧版本号目录，否则系统日志会持续报服务启动失败（Event `7000`）。
+
+89. **Electron / Chromium 桌面端瘦身：先核对版本配置再删孤儿更新包，手动清缓存只清纯渲染缓存并严防误删乱码路径下的现役数据。** 部分 Electron 客户端会在 `versions/` 目录滞留已完成或已放弃的大体积 `.zip` 更新包，需先核对 `config.json` 的 `curVersion` 与 `readyInstaller` 未引用它后再移入回收站；清理目录缓存时仅限 `Cache`、`Code Cache`、`GPUCache`、`Dawn*Cache`、`v8-compile-cache`、`wasm`、`Service Worker\CacheStorage`，绝不触碰 `Local Storage`、`IndexedDB`、`Network` 及现役聊天数据目录——对路径含乱码但最近刚写入且内含用户账号子目录的文件夹，必须视为现役数据禁止当作残留。
+
+90. **性能诊断坚持“连续采样 + 时间轴交叉核对”，杜绝单帧幻觉与过度调参。** ① GPU 频率与功耗须连续多秒采样 `nvidia-smi`，单次读到 `P0` 满频可能是查询或桌面动画瞬时唤醒，并非死锁高功耗；② 系统日志出现 `Kernel-Processor-Power` Event `37`（固件限制速度）时先对照开机时间（`Kernel-General` ID `12`），若每次固定在冷开机后一分钟内触发且日常高负载零新增，属 BIOS/EC 启动交接而非散热积灰降频；③ 近 30 天无 `Display` / `nvlddmkm` TDR 报错时，切勿为追求“加速”强行将 `TdrDelay` 从长超时缩成 2 秒，否则本地视频合成或重 GPU 计算反而更易误触发显卡驱动重置。

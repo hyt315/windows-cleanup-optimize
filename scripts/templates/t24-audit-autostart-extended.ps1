@@ -1,8 +1,8 @@
-﻿# 模板 24：audit-autostart-extended（v2.2.1，纯只读）
+﻿# 模板 24：audit-autostart-extended（v2.2.2，纯只读）
 # 用法：
 #   .\t24-audit-autostart-extended.ps1                                   # 只在屏幕输出
 #   .\t24-audit-autostart-extended.ps1 -OutFile "$env:TEMP\wco\t24.txt"  # 另存报告（只允许写到 %TEMP%\wco 下）
-# 覆盖 16 类自启/持久化位置 + 孤儿任务/孤儿服务/重复自启通道/StartupApproved 幽灵/SCM 启动报错关联检测，详见 references/scan-scripts.md 第 24 节。
+# 覆盖 17 类自启/持久化位置（含隐藏 MSIX 唤醒组件）+ 孤儿任务/孤儿服务/重复自启通道/StartupApproved 幽灵/SCM 启动报错关联检测，详见 references/scan-scripts.md 第 24 节。
 # 本模板不修改任何注册表、任务、驱动或文件；每段独立 try/catch，权限不足写"需管理员，未检查"，绝不写"干净"。
 # 判读：IFEO、Winlogon、LSA、驱动类发现属于 HIGH，只报告，交给用户和安全软件判断。
 param(
@@ -803,6 +803,43 @@ try {
     Write-SectionError $sec $_ 'Get-AppxPackage（PowerShell 7 下可能需在 Windows PowerShell 5.1 中运行）'
 }
 Complete-Section $sec '没有声明 StartupTask 的商店应用'
+
+# ================================================================ 17. 隐藏 MSIX/商店唤醒组件与后台权限
+$sec = '17 隐藏 MSIX 唤醒组件'
+Write-Report ''
+Write-Report "=== $sec（AppListEntry=none + windows.backgroundTasks systemEvent/timer + FullTrust）==="
+try {
+    if (-not $pkgs) { $pkgs = @(Get-AppxPackage -ErrorAction Stop) }
+    foreach ($pkg in $pkgs) {
+        if ($pkg.IsFramework -or $pkg.IsResourcePackage -or $pkg.SignatureKind -eq 'System') { continue }
+        if ($pkg.Name -like 'Microsoft.*' -or $pkg.Name -like 'Windows.*') { continue }
+        if (-not $pkg.InstallLocation) { continue }
+        $mf = Join-Path $pkg.InstallLocation 'AppxManifest.xml'
+        if (-not (Test-Path -LiteralPath $mf -PathType Leaf)) { continue }
+        $raw = $null
+        try { $raw = [IO.File]::ReadAllText($mf) } catch { continue }
+        $hit = Get-WcoHiddenMsixWakeup -ManifestXml $raw -PackageName $pkg.Name
+        if (-not $hit) { continue }
+
+        $bgPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\BackgroundAccessApplications\$($pkg.PackageFamilyName)"
+        $bgReg = Get-RegKeySafe $bgPath
+        $bgDisabled = $false
+        if ($bgReg.Status -eq 'OK') {
+            $dv = Get-RegRawValue $bgReg.Key 'Disabled'
+            if ("$dv" -eq '1') { $bgDisabled = $true }
+        }
+        $epText = if ($hit.EntryPoints.Count -gt 0) { $hit.EntryPoints -join ',' } else { 'backgroundTasks' }
+        $exeText = if ($hit.Executables.Count -gt 0) { $hit.Executables -join ',' } else { '' }
+        if ($bgDisabled) {
+            Add-Finding $sec '信息' "$($pkg.Name) ($($hit.DisplayName))" "后台应用权限已锁为从不 | 入口: $epText | $exeText"
+        } else {
+            Add-Finding $sec '关注' "$($pkg.Name) ($($hit.DisplayName))" "隐藏后台唤醒组件（可绕过常规自启/服务禁用拉起进程）| 入口: $epText | $exeText"
+        }
+    }
+} catch {
+    Write-SectionError $sec $_ '隐藏 MSIX 唤醒组件检查'
+}
+Complete-Section $sec '未发现隐藏的第三方 FullTrust 后台唤醒组件'
 
 # ================================================================ 汇总
 Write-Report ''
