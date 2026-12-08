@@ -2038,7 +2038,9 @@ function Get-WcoAiDevTarget {
     foreach ($s in $specs) {
         $root = $bases[$s.Base]
         if ([string]::IsNullOrWhiteSpace($root)) { continue }
-        $fullPath = Join-Path $root $s.Rel
+        $sep = if ($root -match '\\') { '\' } else { [IO.Path]::DirectorySeparatorChar }
+        $relPart = if ($sep -eq '\') { $s.Rel } else { $s.Rel.Replace('\', $sep) }
+        $fullPath = $root.TrimEnd([char[]]'\/') + $sep + $relPart.TrimStart([char[]]'\/')
         $norm = $fullPath.Trim().TrimEnd([char[]]'\/').ToLowerInvariant()
         if ($seen.ContainsKey($norm)) { continue }
         $seen[$norm] = $true
